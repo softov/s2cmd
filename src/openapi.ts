@@ -18,13 +18,15 @@ export async function loadSources(raw: unknown, directory: string): Promise<Open
   const sources: OpenApiSource[] = [];
   for (const [name, value] of Object.entries(map(raw, "sources"))) {
     const settings = map(value, `sources.${name}`);
-    for (const key of Object.keys(settings)) if (!["type", "path", "endpoint", "tags", "hints", "prefix", "mcp", "auth", "refs"].includes(key)) throw new ConfigurationError(`sources.${name}: unknown ${key}`);
+    for (const key of Object.keys(settings)) if (!["type", "path", "endpoint", "tags", "hints", "prefix", "mcp", "allowFiles", "auth", "refs"].includes(key)) throw new ConfigurationError(`sources.${name}: unknown ${key}`);
     if (settings["type"] !== "openapi" || typeof settings["path"] !== "string") throw new ConfigurationError(`${name} requires type: openapi and a path`);
     for (const key of ["tags", "prefix"]) if (settings[key] !== undefined
       && (!Array.isArray(settings[key]) || !(settings[key] as unknown[]).every((one) => typeof one === "string"))) {
       throw new ConfigurationError(`${name}.${key} must be a list of strings`);
     }
     if (settings["mcp"] !== undefined && typeof settings["mcp"] !== "boolean") throw new ConfigurationError(`${name}.mcp must be boolean`);
+    if (settings["allowFiles"] !== undefined && typeof settings["allowFiles"] !== "boolean") throw new ConfigurationError(`${name}.allowFiles must be boolean`);
+    if (settings["allowFiles"] === true && settings["mcp"] !== true) throw new ConfigurationError(`${name}.allowFiles needs mcp: true`);
     const path = /^https?:/u.test(settings["path"]) ? settings["path"] : resolve(directory, settings["path"]);
     const refs = settings["refs"] === undefined ? {} : map(settings["refs"], "refs");
     for (const [key, value] of Object.entries(refs)) if (!["local", "remote"].includes(key) || typeof value !== "boolean") {
@@ -63,6 +65,16 @@ export function sourceCommands(sources: OpenApiSource[]): Command[] {
     prefix: source.settings["prefix"] as string[] | undefined ?? (sources.length > 1 ? [source.name] : []),
     expose: () => source.settings["mcp"] === true,
   }).map((command) => ({ ...command, id: `${source.name}:${command.id}`, group: command.group ?? source.name })));
+}
+/**
+ * Whether an MCP tool may take a path to a file: only a command from a source
+ * that says `allowFiles: true`, because the agent can then upload any file
+ * that the user who runs s2cmd can read.
+ */
+export function mayTakeFiles(sources: OpenApiSource[]): (command: Command) => boolean {
+  const allowed = new Set(sources.filter((source) => source.settings["allowFiles"] === true)
+    .flatMap((source) => source.manifest.commands.map((command) => `${source.name}:${command.id}`)));
+  return (command) => allowed.has(command.id);
 }
 export function connectSources(registry: Registry<object>, sources: OpenApiSource[], scope: Scope, headers: Record<string, Argument>): void {
   for (const source of sources) {

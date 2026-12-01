@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { createRegistry, output, CofoldError, type Command, type Registry } from "@cofold/commands";
+import { createRegistry, hasFileInput, output, CofoldError, type Command, type Registry } from "@cofold/commands";
 import { Program, renderTable, runEntry } from "@cofold/terminal";
 import { configGlobal, resolveConfig, type ResolvedConfig } from "@cofold/config";
 import { reference } from "@cofold/commands/docs";
@@ -10,7 +10,7 @@ import { serveStdio } from "@cofold/mcp/stdio";
 import { commandsFromDocument, configOf, programOf } from "./document.js";
 import { loadDocument, parseDocument } from "./load.js";
 import { configSchemaOf, setConfig } from "./config.js";
-import { loadSources, sourceCommands, connectSources } from "./openapi.js";
+import { loadSources, sourceCommands, connectSources, mayTakeFiles } from "./openapi.js";
 import type { Argument } from "./values.js";
 import { createDocumentServer } from "./serve.js";
 
@@ -157,12 +157,16 @@ async function build(argv: readonly string[]): Promise<Program> {
     for (const source of sources) if (source.issues.length) process.stderr.write(`${source.name}: omitted ${source.issues.length} unsupported operation(s); run sources --json for details\n`);
   }
 
+  // A command that takes a file is a tool only when its source allows files.
+  const takesFiles = mayTakeFiles(sources);
+  const toolOptions = { allowFiles: true, filter: (command: Command) => !hasFileInput(command) || takesFiles(command) };
+
   registry.action({
     id: "mcp.tools",
     summary: "Print the MCP tools this document would serve",
     surfaces: { cli: { pattern: ["mcp", "tools"] } },
     ...meta,
-    run: () => output(listTools(registry)),
+    run: () => output(listTools(registry, toolOptions)),
   });
 
   /*
@@ -190,6 +194,7 @@ async function build(argv: readonly string[]): Promise<Program> {
       const server = serveStdio(registry, {
         name: program.name,
         version: program.version,
+        ...toolOptions,
         ...(program.description === undefined ? {} : { instructions: program.description }),
         // Stdout belongs to the protocol, so anything a person should read goes the other way.
         onDiagnostic: (error) => {

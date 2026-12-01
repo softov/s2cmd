@@ -130,7 +130,7 @@ Separate from `surfaces`, refused loudly rather than dropped quietly, and it tra
 
 That is the whole setup. No SDK and no new dependency: it comes from [`@cofold/mcp`](https://github.com/softov/cofold/blob/main/packages/mcp/src/stdio.ts), whose stdio server is written against the protocol directly for the same reason the YAML reader is written against a YAML subset. Every package `s2cmd` installs comes from `cofold`, and between them they pull in nothing from outside it.
 
-Only commands declaring `surfaces.mcp` are served, and the `allowRemoteExec` rule above still applies, so serving a document cannot hand an agent a shell it did not explicitly grant. Stdout carries protocol messages and nothing else; anything a person should read goes to stderr.
+Only commands declaring `surfaces.mcp` are served, and the `allowRemoteExec` rule above still applies, so serving a document cannot hand an agent a shell it did not explicitly grant. An upload command from an OpenAPI source is served only when that source says `allowFiles: true` (see below). Stdout carries protocol messages and nothing else; anything a person should read goes to stderr.
 
 This repository ships a ready configuration in [`.mcp.json`](.mcp.json) for the depot sample. It needs the petshop service the sample calls:
 
@@ -282,7 +282,20 @@ sources:
 
 If `endpoint` is omitted, the first specification server is used with its variable defaults expanded. Use `configSchema` to declare writable endpoint/authentication settings. `tags`, operation-ID `hints` (`pattern`, `group`, `summary`, `skip`), `prefix`, and `mcp: true` control the imported surface. Without operation IDs, hint keys are the lowercase method plus dotted path, such as `post.shop.order.list`. Imported MCP exposure is off by default.
 
-Only supported input schemas are advertised. JSON and `application/x-www-form-urlencoded` object request bodies are supported; array/object field values use JSON text at the CLI. Multipart uploads, unresolved input references, union/composition schemas, and header/cookie input parameters are reported as unsupported rather than silently flattened. The loader's `sources --json` command lists loaded files, reference diagnostics, and omitted operations.
+Only supported input schemas are advertised. JSON, `application/x-www-form-urlencoded` and `multipart/form-data` object request bodies are supported; array/object field values use JSON text at the CLI. Unresolved input references, union/composition schemas, and header/cookie input parameters are reported as unsupported rather than silently flattened. The loader's `sources --json` command lists loaded files, reference diagnostics, and omitted operations.
+
+A `multipart/form-data` property with `format: binary` or a `contentMediaType` becomes a `--file PATH` option. The path is checked before the request starts (it must be a regular file of at most 10 MB) and the file is sent as a part of the body. An operation that declares multipart and another body type imports as multipart; `hints.<operation>.contentType` chooses the other type.
+
+```yaml
+sources:
+  api:
+    type: openapi
+    path: ./openapi.yaml
+    mcp: true
+    allowFiles: true
+```
+
+Upload commands always work at the command line. As MCP tools they are hidden unless their source says `allowFiles: true`, which needs `mcp: true`. With it, an agent can upload any file that the user who runs s2cmd can read. `serve` gives an upload command no HTTP route.
 
 Handwritten HTTP steps can select `contentType: application/x-www-form-urlencoded` as well. Authentication belongs to an OpenAPI source: Basic uses `username`/`password` templates; cookie mode uses a `login` object with `path`, `body`, and optional `contentType` (form encoding by default). Authentication credentials are evaluated only for requests. There is no automatic login or retry of failed writes.
 
