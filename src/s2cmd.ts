@@ -149,17 +149,21 @@ async function build(argv: readonly string[]): Promise<Program> {
   const grouped = groupsFor(commands).length > 0;
   const meta = grouped ? { group: "meta" } : {};
 
-  if (sources.length) {
-    registry.action({ id: "sources", summary: "List loaded OpenAPI sources and unsupported operations",
-      surfaces: { cli: { pattern: ["sources"] } }, ...meta,
-      run: () => output(sources.map((source) => ({ name: source.name, operations: source.manifest.commands.length, files: source.files, references: source.diagnostics, unsupported: source.issues }))),
-    });
-    for (const source of sources) if (source.issues.length) process.stderr.write(`${source.name}: omitted ${source.issues.length} unsupported operation(s); run sources --json for details\n`);
-  }
-
   // A command that takes a file is a tool only when its source allows files.
   const takesFiles = mayTakeFiles(sources);
   const toolOptions = { allowFiles: true, filter: (command: Command) => !hasFileInput(command) || takesFiles(command) };
+
+  if (sources.length) {
+    // `tools` is what `mcp serve` offers from the source: its mcp selection, less uploads without allowFiles.
+    const toolsOf = (source: (typeof sources)[number]) => listTools(registry, { ...toolOptions,
+      filter: (command: Command) => command.id.startsWith(`${source.name}:`) && toolOptions.filter(command) }).tools.length;
+    registry.action({ id: "sources", summary: "List loaded OpenAPI sources, their MCP tool count, and unsupported operations",
+      surfaces: { cli: { pattern: ["sources"] } }, ...meta,
+      run: () => output(sources.map((source) => ({ name: source.name, operations: source.manifest.commands.length, tools: toolsOf(source),
+        files: source.files, references: source.diagnostics, unsupported: source.issues }))),
+    });
+    for (const source of sources) if (source.issues.length) process.stderr.write(`${source.name}: omitted ${source.issues.length} unsupported operation(s); run sources --json for details\n`);
+  }
 
   registry.action({
     id: "mcp.tools",

@@ -3,15 +3,28 @@ import { ConfigurationError, output, type Command, type Registry } from "@cofold
 import { commandsFrom, manifestFromOpenApi, type OpenApiDocument, type OpenApiOptions, type ProgramManifest } from "@cofold/remote";
 import { loadYaml } from "@cofold/yaml";
 import { resolveValue, type Argument, type Scope } from "./values.js";
-import { ApiSession } from "./auth.js";
+import { ApiSession, AUTH_KEYS, AUTH_TYPES } from "./auth.js";
+import { selects, toolSelection, unmatched, type ToolSelection } from "./match.js";
 
 export interface OpenApiSource {
   name: string; settings: Record<string, unknown>; spec: Record<string, unknown>; manifest: ProgramManifest;
+  /** The operations `mcp` makes tools; undefined when it makes none. */
+  tools: ToolSelection | undefined;
   files: string[]; diagnostics: { reference: string; message: string }[]; issues: { id: string; method: string; path: string; reason: string }[];
 }
 function map(raw: unknown, label: string): Record<string, unknown> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new ConfigurationError(`${label} must be a mapping`);
   return raw as Record<string, unknown>;
+}
+/**
+ * The `auth` mapping's keys, and its type when it is written out rather than
+ * read from configuration, are checked at load, so a misspelt `tokne` fails
+ * here instead of as a 401 from the server.
+ */
+function checkAuth(raw: unknown, where: string): void {
+  for (const key of Object.keys(map(raw, where))) if (!AUTH_KEYS.includes(key)) throw new ConfigurationError(`${where}: unknown ${key}; expected ${AUTH_KEYS.join(", ")}`);
+  const type = (raw as Record<string, unknown>)["type"];
+  if (typeof type === "string" && !type.includes("{") && !AUTH_TYPES.includes(type)) throw new ConfigurationError(`${where}.type: unknown ${type}; expected one of ${AUTH_TYPES.join(", ")}`);
 }
 export async function loadSources(raw: unknown, directory: string): Promise<OpenApiSource[]> {
   if (raw === undefined) return [];
@@ -24,9 +37,10 @@ export async function loadSources(raw: unknown, directory: string): Promise<Open
       && (!Array.isArray(settings[key]) || !(settings[key] as unknown[]).every((one) => typeof one === "string"))) {
       throw new ConfigurationError(`${name}.${key} must be a list of strings`);
     }
-    if (settings["mcp"] !== undefined && typeof settings["mcp"] !== "boolean") throw new ConfigurationError(`${name}.mcp must be boolean`);
+    const tools = toolSelection(settings["mcp"], `${name}.mcp`);
     if (settings["allowFiles"] !== undefined && typeof settings["allowFiles"] !== "boolean") throw new ConfigurationError(`${name}.allowFiles must be boolean`);
-    if (settings["allowFiles"] === true && settings["mcp"] !== true) throw new ConfigurationError(`${name}.allowFiles needs mcp: true`);
+    if (settings["allowFiles"] === true && !tools) throw new ConfigurationError(`${name}.allowFiles needs mcp: true or an mcp mapping`);
+    if (settings["auth"] !== undefined) checkAuth(settings["auth"], `${name}.auth`);
     const path = /^https?:/u.test(settings["path"]) ? settings["path"] : resolve(directory, settings["path"]);
     const refs = settings["refs"] === undefined ? {} : map(settings["refs"], "refs");
     for (const [key, value] of Object.entries(refs)) if (!["local", "remote"].includes(key) || typeof value !== "boolean") {
@@ -43,7 +57,10 @@ export async function loadSources(raw: unknown, directory: string): Promise<Open
       onUnsupported: (issue) => issues.push(issue),
     });
     if (manifest.commands.length === 0) throw new ConfigurationError(`${name}: no supported operations; ${issues.map((one) => one.reason).join("; ")}`);
-    sources.push({ name, settings, spec, manifest, files: loaded.sources, diagnostics: loaded.diagnostics, issues });
+    // Unsupported operations count, so a pattern does not read as a typo because its operation was omitted.
+    const missing = unmatched(tools, [...manifest.commands.map((command) => command.http), ...issues]);
+    if (missing.length) throw new ConfigurationError(`${name}.mcp: ${missing.map((one) => JSON.stringify(one)).join(", ")} match${missing.length === 1 ? "es" : ""} no operation`);
+    sources.push({ name, settings, spec, manifest, tools, files: loaded.sources, diagnostics: loaded.diagnostics, issues });
   }
   return sources;
 }
@@ -63,7 +80,7 @@ export function sourceCommands(sources: OpenApiSource[]): Command[] {
   return sources.flatMap((source) => commandsFrom(source.manifest, {
     capability: `source_${source.name}`,
     prefix: source.settings["prefix"] as string[] | undefined ?? (sources.length > 1 ? [source.name] : []),
-    expose: () => source.settings["mcp"] === true,
+    expose: (command) => selects(source.tools, command.http),
   }).map((command) => ({ ...command, id: `${source.name}:${command.id}`, group: command.group ?? source.name })));
 }
 /**
