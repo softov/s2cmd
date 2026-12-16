@@ -148,3 +148,17 @@ it("serves the document's MCP tools to a client that launched it", async () => {
 
   expect(stray).toEqual([]);
 }, 30_000);
+
+it("exits cleanly when the client closes its pipes", async () => {
+  const { send, next, stderr, child } = serve();
+  const exited = new Promise<number | null>((done) => child.once("exit", (code) => done(code)));
+
+  send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } });
+  await next();
+  // What an agent does when it shuts down: stop reading, then close stdin.
+  child.stdout.destroy();
+  child.stdin.end();
+
+  expect(await exited, stderr()).toBe(0);
+  expect(stderr()).not.toContain("EPIPE");
+}, 30_000);
