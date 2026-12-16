@@ -98,7 +98,8 @@ export function connectSources(registry: Registry<object>, sources: OpenApiSourc
     const endpoint = source.settings["endpoint"] === undefined ? serverOf(source)
       : String(resolveValue(source.settings["endpoint"] as Argument, scope, "OpenAPI endpoint"));
     if (!URL.canParse(endpoint) || !/^https?:/u.test(endpoint)) throw new ConfigurationError(`${source.name}: endpoint must be an absolute HTTP(S) URL`);
-    const session = new ApiSession({ endpoint, source: source.name, scope, headers,
+    const prefix = sources.length > 1 ? [source.name] : [];
+    const session = new ApiSession({ endpoint, source: source.name, scope, headers, commandPrefix: prefix,
       ...(source.settings["auth"] ? { auth: map(source.settings["auth"], "auth") } : {}),
     });
     const paths = source.spec["paths"] as Record<string, Record<string, Record<string, unknown>>>;
@@ -110,7 +111,6 @@ export function connectSources(registry: Registry<object>, sources: OpenApiSourc
         return session.transport(anonymous).request(binding, input);
       },
     }) });
-    const prefix = sources.length > 1 ? [source.name] : [];
     if (source.settings["auth"]) {
       for (const verb of ["login", "status", "logout"] as const) registry.action({
         id: `${source.name}:auth.${verb}`, ...(registry.groups.length ? { group: "meta" } : {}), summary: `${verb} authentication for ${source.name}`,

@@ -213,3 +213,58 @@ it("serves only the operations mcp includes and does not exclude, and counts the
     rmSync(cwd, { recursive: true, force: true });
   }
 }, 60_000);
+
+it("explains a 401 by authentication mode, after the server's own words", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 's2cmd-refused-'));
+  const server = createServer((request, response) => {
+    request.resume();
+    request.on('end', () => {
+      response.statusCode = request.url === '/forbidden' ? 403 : 401;
+      response.setHeader('content-type', 'application/json');
+      // What libbrb_webengine answers a request without a login.
+      response.end(request.url === '/forbidden' ? '{"message":"Access Denied"}' : '{"success": false,"code": 0,"message": "Server busy"}');
+    });
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    writeFileSync(join(cwd, 'api.json'), JSON.stringify({ openapi: '3.1.0', paths: {
+      '/clients': { post: { operationId: 'listClients' } },
+      '/forbidden': { post: { operationId: 'forbidden' } },
+      '/public': { get: { operationId: 'readPublic', security: [] } },
+    } }));
+    const document = (sources: Record<string, unknown>) => JSON.stringify({ name: 'fixture', sources });
+    const source = (type: string) => ({ type: 'openapi', path: 'api.json', endpoint,
+      auth: { type, username: 'u', password: 'p', token: 't0ken', login: { path: '/login', body: { username: 'u' } } } });
+    const run = async (...args: string[]) => promisify(execFile)(process.execPath,
+      ['--import', pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href, fileURLToPath(new URL('./s2cmd.ts', import.meta.url)), '--document', 'commands.json', ...args],
+      { cwd, env: { ...process.env, FIXTURE_CONFIG: '', XDG_CONFIG_HOME: cwd, XDG_STATE_HOME: cwd } });
+    const refusal = async (...args: string[]) => {
+      const failed = await run(...args).then(() => undefined, (error: { code: number; stderr: string }) => error);
+      expect(failed?.code).toBe(3);
+      return failed!.stderr.trim();
+    };
+
+    writeFileSync(join(cwd, 'commands.json'), document({ api: source('cookie') }));
+    expect(await refusal('clients')).toBe('fixture: Server busy (HTTP 401): not logged in, or the session expired; run auth login');
+    // A 403 is the server's to explain, and a public operation never had credentials to blame.
+    expect(await refusal('forbidden')).toBe('fixture: Access Denied');
+    expect(await refusal('public')).toBe('fixture: Server busy');
+
+    writeFileSync(join(cwd, 'commands.json'), document({ api: source('basic') }));
+    expect(await refusal('clients')).toContain('(HTTP 401): the server refused the username and password');
+    writeFileSync(join(cwd, 'commands.json'), document({ api: source('bearer') }));
+    expect(await refusal('clients')).toContain('(HTTP 401): the server refused the token');
+    writeFileSync(join(cwd, 'commands.json'), document({ api: { type: 'openapi', path: 'api.json', endpoint } }));
+    expect(await refusal('clients')).toContain('(HTTP 401): the source has no auth mapping, so no credentials were sent');
+    writeFileSync(join(cwd, 'commands.json'), document({ api: source('none') }));
+    expect(await refusal('clients')).toContain('(HTTP 401): the authentication type is none, so no credentials were sent');
+
+    // With several sources, the command to log in carries the source's prefix.
+    writeFileSync(join(cwd, 'commands.json'), document({ one: source('cookie'), two: source('cookie') }));
+    expect(await refusal('one', 'clients')).toContain('run one auth login');
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 60_000);
