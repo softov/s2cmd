@@ -347,6 +347,7 @@ Basic and Bearer replace an `Authorization` header from `defaults.http.headers`.
 An operation whose `security` is `[]` is public and is sent without the source's credentials.
 `auth status` reports the type, the endpoint, whether a cookie `session` is saved, and whether the type has its `credentials`, without printing any of them.
 Authentication credentials are evaluated only for requests.
+A 401 keeps the server's message and adds what to do for the type in use, such as `run auth login` for a missing or expired cookie session, because a server's own words can mislead.
 An unknown key in `auth`, or an unknown `type` written out, fails when the document loads.
 There is no automatic login or retry of failed writes.
 

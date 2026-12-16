@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ConfigurationError } from "@cofold/commands";
-import { CookieJar, httpTransport, type HttpBinding, type Transport, type StoredCookie } from "@cofold/remote";
+import { CookieJar, HttpError, httpTransport, type HttpBinding, type Transport, type StoredCookie } from "@cofold/remote";
 import { resolveEntry, resolveValue, type Argument, type Scope } from "./values.js";
 
 /** The authentication modes an OpenAPI source's `auth.type` may resolve to. */
@@ -21,6 +21,8 @@ export interface SessionOptions {
   scope: Scope;
   fetch?: typeof fetch;
   stateDirectory?: string;
+  /** The words before `auth login` at the command line, when sources are prefixed. */
+  commandPrefix?: readonly string[];
 }
 /** Endpoint-scoped authentication; help and configuration commands need no credentials. */
 export class ApiSession {
@@ -93,11 +95,28 @@ export class ApiSession {
         username: this.value(this.options.auth!["username"], "username"),
         password: this.value(this.options.auth!["password"], "password"),
       } : undefined;
-      return httpTransport({ baseUrl: this.options.endpoint, headers, timeoutMs: 30_000,
-        ...(this.options.fetch ? { fetch: this.options.fetch } : {}),
-        ...(credentials ? { auth: credentials } : jar ? { auth: { type: "cookie" as const, jar }, onResponse: () => this.save(jar) } : {}),
-      }).request(binding, input);
+      try {
+        return await httpTransport({ baseUrl: this.options.endpoint, headers, timeoutMs: 30_000,
+          ...(this.options.fetch ? { fetch: this.options.fetch } : {}),
+          ...(credentials ? { auth: credentials } : jar ? { auth: { type: "cookie" as const, jar }, onResponse: () => this.save(jar) } : {}),
+        }).request(binding, input);
+      } catch (error) {
+        if (!(error instanceof HttpError) || error.status !== 401 || anonymous) throw error;
+        throw new HttpError(401, `${error.message} (HTTP 401): ${this.refused(mode)}`);
+      }
     } };
+  }
+  /**
+   * What to do about a 401, by mode. The server's own words come first but
+   * cannot be relied on: one answers a missing login with "Server busy".
+   */
+  private refused(mode: string): string {
+    const auth = [...this.options.commandPrefix ?? [], "auth"].join(" ");
+    if (mode === "cookie") return `not logged in, or the session expired; run ${auth} login`;
+    if (mode === "basic") return "the server refused the username and password";
+    if (mode === "bearer") return "the server refused the token";
+    if (!this.options.auth) return "the source has no auth mapping, so no credentials were sent";
+    return "the authentication type is none, so no credentials were sent";
   }
   async login(): Promise<{ authenticated: boolean; endpoint: string }> {
     if (this.mode() !== "cookie") throw new ConfigurationError("auth login requires cookie authentication; Basic and Bearer credentials are sent with each request");
