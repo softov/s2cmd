@@ -9,7 +9,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -173,6 +173,20 @@ describe("the GitLab sample", () => {
 });
 
 describe("the installed command", () => {
+  it("reports its own version for a document that states none", () => {
+    const directory = mkdtempSync(join(tmpdir(), "s2cmd-version-"));
+    try {
+      const document = join(directory, "bare.yaml");
+      writeFileSync(document, "name: bare\ncommands:\n  hi: { summary: Hi, run: noop }\n");
+      const result = spawnSync(process.execPath, ["--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href,
+        fileURLToPath(new URL("./s2cmd.ts", import.meta.url)), "--document", document, "--version"], { encoding: "utf8" });
+      const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
+      expect(result.stdout.trim(), result.stderr).toBe(version);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   // npm installs a Windows bin as a .cmd shim that names the real file, and a symlink there needs elevation.
   it.skipIf(process.platform === "win32")("runs when started through a symlink, as npm installs a bin", () => {
     const directory = mkdtempSync(join(tmpdir(), "s2cmd-bin-"));

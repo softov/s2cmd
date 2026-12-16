@@ -109,6 +109,18 @@ function asMap(value: unknown, where: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+/** The keys each built-in executor's step takes. */
+export const STEP_KEYS = {
+  noop: ["message"],
+  internal: ["command", "input"],
+  exec: ["command", "args", "cwd", "env", "shell"],
+  http: ["method", "endpoint", "query", "body", "headers", "inheritHeaders", "contentType"],
+} as const satisfies Record<string, readonly string[]>;
+
+/** The keys of a document's `defaults`, and of `defaults.http`. */
+export const DEFAULTS_KEYS = ["http"] as const;
+export const HTTP_DEFAULTS_KEYS = ["headers"] as const;
+
 function only(map: Record<string, unknown>, allowed: readonly string[], where: string): void {
   for (const key of Object.keys(map)) {
     if (!allowed.includes(key)) {
@@ -175,7 +187,7 @@ const noop = executor<NoopStep>({
   remoteSafe: true,
   prepare(raw, context) {
     const step = asMap(raw, context.where);
-    only(step, ["message"], context.where);
+    only(step, STEP_KEYS.noop, context.where);
     const message = step["message"];
     if (message !== undefined && typeof message !== "string") {
       throw new Error(`${context.where}: message is a line of text`);
@@ -209,7 +221,7 @@ function internalExecutor(options: ExecutorOptions): Executor {
     remoteSafe: true,
     prepare(raw, context) {
       const step = asMap(raw, context.where);
-      only(step, ["command", "input"], context.where);
+      only(step, STEP_KEYS.internal, context.where);
       const command = required(step, "command", context.where);
       if (typeof command !== "string") throw new Error(`${context.where}: command names another command, as text`);
       if (!context.commands.has(command)) {
@@ -276,7 +288,7 @@ function execExecutor(options: ExecutorOptions): Executor {
     remoteSafe: false,
     prepare(raw, context) {
       const step = asMap(raw, context.where);
-      only(step, ["command", "args", "cwd", "env", "shell"], context.where);
+      only(step, STEP_KEYS.exec, context.where);
 
       const shell = step["shell"] ?? false;
       if (typeof shell !== "boolean") throw new Error(`${context.where}: shell is true or false`);
@@ -352,9 +364,9 @@ function headerMap(raw: unknown, where: string): Record<string, unknown> {
 
 function httpHeadersFrom(raw: unknown): Record<string, unknown> {
   const defaults = asMap(raw, "defaults");
-  only(defaults, ["http"], "defaults");
+  only(defaults, DEFAULTS_KEYS, "defaults");
   const http = asMap(defaults["http"], "defaults.http");
-  only(http, ["headers"], "defaults.http");
+  only(http, HTTP_DEFAULTS_KEYS, "defaults.http");
   return headerMap(http["headers"], "defaults.http.headers");
 }
 
@@ -382,7 +394,7 @@ function httpExecutor(options: ExecutorOptions, defaults: Record<string, unknown
     remoteSafe: true,
     prepare(raw, context) {
       const step = asMap(raw, context.where);
-      only(step, ["method", "endpoint", "query", "body", "headers", "inheritHeaders", "contentType"], context.where);
+      only(step, STEP_KEYS.http, context.where);
 
       if (step["inheritHeaders"] !== undefined && typeof step["inheritHeaders"] !== "boolean") {
         throw new Error(`${context.where}.inheritHeaders must be a boolean`);

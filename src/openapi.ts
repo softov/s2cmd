@@ -6,6 +6,9 @@ import { resolveValue, type Argument, type Scope } from "./values.js";
 import { ApiSession, AUTH_KEYS, AUTH_TYPES } from "./auth.js";
 import { selects, toolSelection, unmatched, type ToolSelection } from "./match.js";
 
+/** The keys an OpenAPI source may hold. */
+export const SOURCE_KEYS = ["type", "path", "endpoint", "tags", "hints", "prefix", "mcp", "allowFiles", "auth", "refs"] as const;
+
 export interface OpenApiSource {
   name: string; settings: Record<string, unknown>; spec: Record<string, unknown>; manifest: ProgramManifest;
   /** The operations `mcp` makes tools; undefined when it makes none. */
@@ -31,7 +34,7 @@ export async function loadSources(raw: unknown, directory: string): Promise<Open
   const sources: OpenApiSource[] = [];
   for (const [name, value] of Object.entries(map(raw, "sources"))) {
     const settings = map(value, `sources.${name}`);
-    for (const key of Object.keys(settings)) if (!["type", "path", "endpoint", "tags", "hints", "prefix", "mcp", "allowFiles", "auth", "refs"].includes(key)) throw new ConfigurationError(`sources.${name}: unknown ${key}`);
+    for (const key of Object.keys(settings)) if (!(SOURCE_KEYS as readonly string[]).includes(key)) throw new ConfigurationError(`sources.${name}: unknown ${key}`);
     if (settings["type"] !== "openapi" || typeof settings["path"] !== "string") throw new ConfigurationError(`${name} requires type: openapi and a path`);
     for (const key of ["tags", "prefix"]) if (settings[key] !== undefined
       && (!Array.isArray(settings[key]) || !(settings[key] as unknown[]).every((one) => typeof one === "string"))) {
