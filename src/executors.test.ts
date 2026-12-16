@@ -184,7 +184,8 @@ describe("exec", () => {
  * default.
  */
 describe("shell: true", () => {
-  it("runs a command line, quoting and all", async () => {
+  // The platform's shell runs it: sh, which reads `$(...)`, or on Windows cmd.exe, which does not.
+  it.skipIf(process.platform === "win32")("runs a command line, quoting and all", async () => {
     const registry = registryOf({
       commands: {
         pipeline: {
@@ -194,6 +195,20 @@ describe("shell: true", () => {
       },
     });
     expect((await run(registry, "pipeline"))?.data).toMatchObject({ stdout: "INTERPOLATED\n" });
+  });
+
+  it("pipes one quoted program into another, in either platform's shell", async () => {
+    const node = JSON.stringify(process.execPath);
+    const registry = registryOf({
+      commands: {
+        pipeline: {
+          summary: "A command line",
+          run: { exec: { shell: true, command:
+            `${node} -e "process.stdout.write('interpolated')" | ${node} -e "process.stdin.on('data', (d) => process.stdout.write(String(d).toUpperCase()))"` } },
+        },
+      },
+    });
+    expect((await run(registry, "pipeline"))?.data).toMatchObject({ stdout: "INTERPOLATED" });
   });
 });
 
