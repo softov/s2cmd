@@ -269,7 +269,7 @@ async function build(argv: readonly string[]): Promise<Program> {
       ...meta,
       run: ({ input }) => {
         const saved = setConfig(schema, config, program.name, input.key, input.value);
-        return output(saved, `Saved ${saved.key} to ${saved.path}`);
+        return output(saved, `Saved ${saved.key} to ${saved.path}\n`);
       },
     });
   }

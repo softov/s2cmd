@@ -50,7 +50,7 @@ it("runs an OpenAPI CLI with forms, cookie login, Basic auth, config changes, an
     await run('auth', 'login');
     await run('config', 'set', 'api', endpoint + '/other');
     await run('clients'); expect(seen.at(-1)!.path).toBe('/other/clients'); expect(seen.at(-1)!.cookie).toBe('');
-    await run('config', 'set', 'auth', 'basic');
+    expect((await run('config', 'set', 'auth', 'basic')).stdout).toMatch(/^Saved auth to .+\n$/u);
     await run('clients');
     expect(seen.at(-1)!.authorization).toBe('Basic ' + Buffer.from('tester:a & b').toString('base64'));
     await run('public');
@@ -149,6 +149,9 @@ it("sends a Bearer token, replacing a document Authorization header, and never p
     expect(JSON.parse(status.stdout)).toMatchObject({ type: 'bearer', credentials: true, session: false });
     expect(status.stdout + status.stderr).not.toContain(token);
     expect(JSON.parse((await run({ TEST_KEY: '' }, 'auth', 'status', '--json')).stdout)).toMatchObject({ credentials: false });
+    writeFileSync(join(cwd, 'commands.json'), document({ type: 'bearer', token: '{$env.S2CMD_TEST_NEVER_SET}' }));
+    expect(JSON.parse((await run({}, 'auth', 'status', '--json')).stdout)).toMatchObject({ type: 'bearer', credentials: false });
+    writeFileSync(join(cwd, 'commands.json'), document({ type: 'bearer', token: '{$env.TEST_KEY}' }));
 
     const requests = seen.length;
     await expect(run({ TEST_KEY: '' }, 'clients')).rejects.toMatchObject({ code: 3, stderr: expect.stringContaining('Authentication requires token') });
