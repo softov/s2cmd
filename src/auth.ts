@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { ConfigurationError } from "@cofold/commands";
+import { ArgumentError, ConfigurationError } from "@cofold/commands";
 import { CookieJar, HttpError, httpTransport, type HttpBinding, type Transport, type StoredCookie } from "@cofold/remote";
 import { resolveEntry, resolveValue, type Argument, type Scope } from "./values.js";
 
@@ -47,7 +47,8 @@ export class ApiSession {
       if (mode === "bearer") return Boolean(this.token());
       return false;
     } catch (error) {
-      if (error instanceof ConfigurationError) return false;
+      // A credential template with nothing to fill it is an argument fault, an empty one a configuration fault.
+      if (error instanceof ConfigurationError || error instanceof ArgumentError) return false;
       throw error;
     }
   }
