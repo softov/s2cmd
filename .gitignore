@@ -6,3 +6,5 @@ samples/**/*.local.yaml
 samples/**/*.local.env
 samples/gitlab/gitlab.env
 .petstore.json
+docs/.vitepress/dist/
+docs/.vitepress/cache/

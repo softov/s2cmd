@@ -1,6 +1,6 @@
 {
   "name": "s2cmd",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Command lines, HTTP routes and MCP tools from one YAML or JSON document",
   "keywords": [
     "cli",
@@ -52,6 +52,9 @@
     "build": "tsc -p tsconfig.json",
     "check": "npm run build && npm run typecheck && npm test",
     "dev": "tsx src/s2cmd.ts",
+    "docs:dev": "vitepress dev docs",
+    "docs:build": "vitepress build docs",
+    "docs:preview": "vitepress preview docs",
     "prepack": "npm run build",
     "prepublishOnly": "npm run check",
     "test": "vitest run",
@@ -71,6 +74,7 @@
     "tsx": "^4.23.13",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
+    "vitepress": "2.0.0-alpha.21",
     "vitest": "^5.1.2"
   }
 }
