@@ -208,7 +208,9 @@ async function build(argv: readonly string[]): Promise<Program> {
         },
       });
       await server.closed;
-      return output(null, "");
+      // No output, not an empty one: the client has usually closed stdout by now,
+      // and even an empty write to a closed pipe ends the process with EPIPE.
+      return undefined;
     },
   });
 
