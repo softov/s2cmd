@@ -1,12 +1,17 @@
+import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { loadDocument, parseEnvFile } from "./load.js";
+
+/** A file of a virtual tree, found the way the loader names it: resolved, so `/doc/a.yaml` is `F:\\doc\\a.yaml` on Windows. */
+const at = (files: Record<string, string>, path: string): string | undefined =>
+  files[Object.keys(files).find((key) => resolve(key) === resolve(path)) ?? ""];
 
 const loaded = loadDocument(fileURLToPath(new URL("../samples/depot/depot.yaml", import.meta.url)));
 
 describe("the document, composed", () => {
   it("applies the imports before the file that imported them", () => {
-    expect(loaded.files.map((one) => one.split("/").pop()))
+    expect(loaded.files.map((one) => basename(one)))
       .toEqual(["depot.defaults.yaml", "depot.yaml"]);
     expect(loaded.document["config"]).toMatchObject({ api: "http://127.0.0.1:8799" });
   });
@@ -49,7 +54,7 @@ describe("composing documents", () => {
   };
 
   const read = (one: string): string => {
-    const text = files[one];
+    const text = at(files, one);
     if (text === undefined) throw Object.assign(new Error(`no ${one}`), { code: "ENOENT" });
     return text;
   };
@@ -67,7 +72,7 @@ describe("composing documents", () => {
       "/doc/b.yaml": "imports: [a.yaml]\ncommands:\n  b:\n    summary: B\n    run: noop\n",
     } as Record<string, string>;
     expect(() => loadDocument("/doc/a.yaml", {
-      readFile: (one) => circular[one] ?? "",
+      readFile: (one) => at(circular, one) ?? "",
       environment: {},
     })).toThrow("import each other");
   });
@@ -102,7 +107,7 @@ it("merges imported config schemas by key and replaces an overridden field whole
       timeout: { type: "integer", minimum: 10 },
     } }),
   };
-  const result = loadDocument("/doc/main.json", { readFile: (path) => files[path]!, environment: {} });
+  const result = loadDocument("/doc/main.json", { readFile: (path) => at(files, path)!, environment: {} });
   expect(result.document["configSchema"]).toEqual({
     api: { type: "string", default: "https://gitlab.com/api/v4" },
     timeout: { type: "integer", minimum: 10 },
@@ -121,7 +126,7 @@ it("merges HTTP headers across imports case-insensitively with the document winn
       "PRIVATE-TOKEN": "document", "X-Conditional": { when: "$env.NEW", value: "new" },
     } } } }),
   };
-  const result = loadDocument("/doc/main.json", { readFile: (path) => files[path]!, environment: {} });
+  const result = loadDocument("/doc/main.json", { readFile: (path) => at(files, path)!, environment: {} });
   expect(result.document["defaults"]).toEqual({ http: { headers: {
     "private-token": "document", accept: "application/json", "x-kept": "yes",
     "x-conditional": { when: "$env.NEW", value: "new" },
@@ -134,6 +139,6 @@ it("resolves source paths relative to their declaring import and merges source n
     "/doc/main.json": JSON.stringify({ imports: ['nested/base.json'], sources: { second: { type: 'openapi', path: 'other.yaml' } } }),
     "/doc/nested/base.json": JSON.stringify({ sources: { first: { type: 'openapi', path: 'api.yaml' } } }),
   };
-  expect(loadDocument('/doc/main.json', { readFile: (path) => files[path]!, environment: {} }).document['sources'])
-    .toEqual({ first: { type: 'openapi', path: '/doc/nested/api.yaml' }, second: { type: 'openapi', path: '/doc/other.yaml' } });
+  expect(loadDocument('/doc/main.json', { readFile: (path) => at(files, path)!, environment: {} }).document['sources'])
+    .toEqual({ first: { type: 'openapi', path: resolve('/doc/nested/api.yaml') }, second: { type: 'openapi', path: resolve('/doc/other.yaml') } });
 });

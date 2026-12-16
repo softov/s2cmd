@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
-import { spawn } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { spawn, type ChildProcess } from "node:child_process";
 import { afterEach, expect, it } from "vitest";
 
 /**
@@ -54,10 +54,15 @@ interface Message {
   error?: { code: number; message: string };
 }
 
-const started: { kill(): void }[] = [];
+const started: ChildProcess[] = [];
 const directories: string[] = [];
-afterEach(() => {
-  for (const child of started.splice(0)) child.kill();
+afterEach(async () => {
+  // Waited for, not only signalled: Windows will not remove a running process's working directory.
+  await Promise.all(started.splice(0).map((child) => new Promise<void>((done) => {
+    if (child.exitCode !== null || child.signalCode !== null) { done(); return; }
+    child.once("exit", () => done());
+    child.kill();
+  })));
   for (const path of directories.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
@@ -68,7 +73,7 @@ function serve() {
   writeFileSync(document, DOCUMENT);
 
   const child = spawn(process.execPath, [
-    "--import", createRequire(import.meta.url).resolve("tsx"),
+    "--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href,
     fileURLToPath(new URL("./s2cmd.ts", import.meta.url)),
     "--document", document, "mcp", "serve",
   ], { cwd, env: { ...process.env, NOTES_CONFIG: "", XDG_CONFIG_HOME: cwd } });

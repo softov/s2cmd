@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import { resolveConfig } from "@cofold/config";
@@ -103,7 +103,7 @@ describe("config persistence", () => {
     const path = join(cwd, "document.json");
     writeFileSync(path, JSON.stringify({ name: "example", configSchema: schema,
       commands: { hello: { summary: "Hello", run: "noop" } } }));
-    const run = (...args: string[]) => spawnSync(process.execPath, ["--import", createRequire(import.meta.url).resolve("tsx"),
+    const run = (...args: string[]) => spawnSync(process.execPath, ["--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href,
       fileURLToPath(new URL("./s2cmd.ts", import.meta.url)), "--document", path, ...args],
       { cwd, encoding: "utf8", env: { ...process.env, EXAMPLE_CONFIG: "", XDG_CONFIG_HOME: cwd } });
     const keys = run("config", "keys", "--json");
