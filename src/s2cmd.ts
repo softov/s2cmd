@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { createRegistry, hasFileInput, output, CofoldError, type Command, type Registry } from "@cofold/commands";
 import { Program, renderTable, runEntry } from "@cofold/terminal";
@@ -35,7 +36,8 @@ import { createDocumentServer } from "./serve.js";
  * agent arbitrary shell.
  */
 
-const VERSION = "0.1.0";
+/** s2cmd's own version, which a document without one reports. Read, so a release cannot leave it behind. */
+const VERSION = (createRequire(import.meta.url)("../package.json") as { version: string }).version;
 
 function readGlobal(argv: readonly string[], name: string): string | undefined {
   const at = argv.indexOf(name);
@@ -278,7 +280,7 @@ async function build(argv: readonly string[]): Promise<Program> {
     id: "serve",
     summary: "Answer the document's HTTP commands on a port",
     input: {
-      port: { type: "integer", description: "Which port", minimum: 1, maximum: 65535, default: 8800 },
+      port: { type: "integer", description: "Which port", minimum: 1, maximum: 65535, default: 8800, cli: { value: "PORT" } },
     },
     surfaces: { cli: { pattern: ["serve"] } },
     ...meta,

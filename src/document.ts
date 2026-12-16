@@ -31,10 +31,10 @@ import type { Scope } from "./values.js";
  */
 
 /** How one value is spelled at a terminal. Spelling, never shape. */
-const CLI_KEYS = ["flag", "short", "value", "hidden"] as const;
+export const CLI_KEYS = ["flag", "short", "value", "hidden"] as const;
 
 /** The JSON Schema keywords this library enforces, and therefore the ones a document may state. */
-const SCHEMA_KEYS = [
+export const SCHEMA_KEYS = [
   "type", "description", "enum", "const", "default",
   "minimum", "maximum", "minLength", "maxLength",
   "pattern", "format", "items", "properties", "required",
@@ -42,14 +42,20 @@ const SCHEMA_KEYS = [
 
 const TYPES = ["string", "number", "integer", "boolean", "array", "object"] as const;
 
-const DOCUMENT_KEYS = ["name", "version", "description", "config", "configSchema", "defaults", "sources", "commands"] as const;
+export const DOCUMENT_KEYS = ["name", "version", "description", "config", "configSchema", "defaults", "sources", "commands"] as const;
 
-const COMMAND_KEYS = [
+/** The keys the loader takes out of a document before it is read: composition, not commands. */
+export const COMPOSING_KEYS = ["imports", "env"] as const;
+
+export const COMMAND_KEYS = [
   "summary", "description", "group", "input", "required",
   "surfaces", "allowRemoteExec", "examples", "hidden", "run",
 ] as const;
 
-const SURFACE_KEYS = ["cli", "http", "mcp", "docs"] as const;
+export const SURFACE_KEYS = ["cli", "http", "mcp", "docs"] as const;
+export const CLI_SURFACE_KEYS = ["pattern", "stdin"] as const;
+export const HTTP_SURFACE_KEYS = ["method", "path", "query", "body"] as const;
+export const EXAMPLE_KEYS = ["command", "description"] as const;
 
 export interface ReadOptions extends ExecutorOptions {
   allowEmpty?: boolean;
@@ -170,7 +176,7 @@ function surfacesFrom(raw: unknown, id: string, where: string): Surfaces {
 
   if (held["cli"] !== undefined) {
     const cli = asMap(held["cli"], `${where}.cli`);
-    only(cli, ["pattern", "stdin"], `${where}.cli`);
+    only(cli, CLI_SURFACE_KEYS, `${where}.cli`);
     surfaces.cli = {
       pattern: cli["pattern"] === undefined
         ? id.split(".")
@@ -181,7 +187,7 @@ function surfacesFrom(raw: unknown, id: string, where: string): Surfaces {
 
   if (held["http"] !== undefined) {
     const http = asMap(held["http"], `${where}.http`);
-    only(http, ["method", "path", "query", "body"], `${where}.http`);
+    only(http, HTTP_SURFACE_KEYS, `${where}.http`);
     const method = asText(http["method"] ?? "", `${where}.http.method`).toUpperCase();
     if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method)) {
       throw new Error(`${where}.http: method is one of GET, POST, PUT, PATCH, DELETE`);
@@ -211,7 +217,7 @@ function examplesFrom(raw: unknown, where: string): CommandExample[] {
   if (!Array.isArray(raw)) throw new Error(`${where} must be a list`);
   return raw.map((one, at) => {
     const held = asMap(one, `${where}[${at}]`);
-    only(held, ["command", "description"], `${where}[${at}]`);
+    only(held, EXAMPLE_KEYS, `${where}[${at}]`);
     return {
       command: asText(held["command"], `${where}[${at}].command`),
       ...compact({
@@ -286,7 +292,7 @@ export function configOf(raw: unknown): Record<string, unknown> {
  */
 export function commandsFromDocument(raw: unknown, options: ReadOptions = {}): Command[] {
   const document = asMap(raw, "the document");
-  for (const key of ["imports", "env"]) {
+  for (const key of COMPOSING_KEYS) {
     if (document[key] !== undefined) {
       throw new Error(`${key} is resolved when the document is loaded; this reader takes a composed document`);
     }
