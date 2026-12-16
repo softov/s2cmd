@@ -6,6 +6,13 @@ import { ConfigurationError } from "@cofold/commands";
 import { CookieJar, httpTransport, type HttpBinding, type Transport, type StoredCookie } from "@cofold/remote";
 import { resolveEntry, resolveValue, type Argument, type Scope } from "./values.js";
 
+/** The authentication modes an OpenAPI source's `auth.type` may resolve to. */
+export const AUTH_TYPES: readonly string[] = ["none", "basic", "bearer", "cookie"];
+/** The keys an OpenAPI source's `auth` mapping may hold. */
+export const AUTH_KEYS: readonly string[] = ["type", "username", "password", "token", "login"];
+/** RFC 6750 section 2.1 `b64token`. */
+const BEARER_TOKEN = /^[A-Za-z0-9\-._~+/]+=*$/u;
+
 export interface SessionOptions {
   endpoint: string;
   source: string;
@@ -25,6 +32,23 @@ export class ApiSession {
     return String(value);
   }
   private mode(): string { return this.options.auth ? this.value(this.options.auth["type"] ?? "none", "authentication type") : "none"; }
+  /** The Bearer token, checked against RFC 6750's token syntax; the message never repeats it. */
+  private token(): string {
+    const token = this.value(this.options.auth!["token"], "token");
+    if (!BEARER_TOKEN.test(token)) throw new ConfigurationError("The Bearer token has characters a token cannot have, such as spaces or line breaks");
+    return token;
+  }
+  /** Whether Basic or Bearer has its credentials, without sending or printing them. */
+  private ready(mode: string): boolean {
+    try {
+      if (mode === "basic") return Boolean(this.value(this.options.auth!["username"], "username") && this.value(this.options.auth!["password"], "password"));
+      if (mode === "bearer") return Boolean(this.token());
+      return false;
+    } catch (error) {
+      if (error instanceof ConfigurationError) return false;
+      throw error;
+    }
+  }
   private file(): string {
     const directory = this.options.stateDirectory ?? this.options.scope.env["XDG_STATE_HOME"] ?? join(homedir(), ".local", "state");
     const id = createHash("sha256").update(this.options.source + "\n" + new URL(this.options.endpoint).href).digest("hex");
@@ -57,7 +81,12 @@ export class ApiSession {
         if (entry.present) headers[name] = String(entry.value);
       }
       const mode = anonymous ? "none" : this.mode();
-      if (!["none", "basic", "cookie"].includes(mode)) throw new ConfigurationError(`Unknown authentication type ${mode}`);
+      if (!AUTH_TYPES.includes(mode)) throw new ConfigurationError(`Unknown authentication type ${mode}; expected one of ${AUTH_TYPES.join(", ")}`);
+      if (mode === "bearer") {
+        // The managed token wins over a document header, as Basic does.
+        for (const name of Object.keys(headers)) if (name.toLowerCase() === "authorization") delete headers[name];
+        headers["authorization"] = `Bearer ${this.token()}`;
+      }
       const jar = mode === "cookie" ? this.jar() : undefined;
       const credentials = mode === "basic" ? {
         type: "basic" as const,
@@ -71,7 +100,7 @@ export class ApiSession {
     } };
   }
   async login(): Promise<{ authenticated: boolean; endpoint: string }> {
-    if (this.mode() !== "cookie") throw new ConfigurationError("auth login requires cookie authentication; Basic credentials are sent per request");
+    if (this.mode() !== "cookie") throw new ConfigurationError("auth login requires cookie authentication; Basic and Bearer credentials are sent with each request");
     const login = this.options.auth?.["login"] as Record<string, unknown> | undefined;
     if (!login || typeof login["path"] !== "string" || !login["path"].startsWith("/")) throw new ConfigurationError("Cookie authentication needs a login.path");
     const fields = login["body"] as Record<string, Argument> | undefined;
@@ -87,9 +116,14 @@ export class ApiSession {
     this.save(jar);
     return { authenticated: true, endpoint: this.options.endpoint };
   }
-  status(): { type: string; endpoint: string; cookies: number; session: boolean } {
-    const cookies = this.mode() === "cookie" ? this.jar().snapshot().length : 0;
-    return { type: this.mode(), endpoint: this.options.endpoint, cookies, session: cookies > 0 };
+  /**
+   * `session` is a saved cookie login; `credentials` is whether the mode has
+   * what it sends, a saved session included. Neither prints a secret.
+   */
+  status(): { type: string; endpoint: string; cookies: number; session: boolean; credentials: boolean } {
+    const mode = this.mode();
+    const cookies = mode === "cookie" ? this.jar().snapshot().length : 0;
+    return { type: mode, endpoint: this.options.endpoint, cookies, session: cookies > 0, credentials: mode === "cookie" ? cookies > 0 : this.ready(mode) };
   }
   logout(): { cleared: boolean } {
     try { unlinkSync(this.file()); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }

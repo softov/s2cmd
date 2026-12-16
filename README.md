@@ -280,7 +280,7 @@ sources:
 
 `path` accepts a local YAML/JSON file or an HTTP(S) URL. Local paths are relative to the declaring wrapper, including when that wrapper is imported. References are resolved relative to the file or URL that contains them. `refs: { local: false, remote: false }` disables external reference locations; internal JSON Pointers remain available. Remote specifications cannot import local files. Specification fetches carry no API authentication headers and do not follow redirects.
 
-If `endpoint` is omitted, the first specification server is used with its variable defaults expanded. Use `configSchema` to declare writable endpoint/authentication settings. `tags`, operation-ID `hints` (`pattern`, `group`, `summary`, `skip`), `prefix`, and `mcp: true` control the imported surface. Without operation IDs, hint keys are the lowercase method plus dotted path, such as `post.shop.order.list`. Imported MCP exposure is off by default.
+If `endpoint` is omitted, the first specification server is used with its variable defaults expanded. Use `configSchema` to declare writable endpoint/authentication settings. `tags`, operation-ID `hints` (`pattern`, `group`, `summary`, `skip`), `prefix`, and `mcp` control the imported surface. Without operation IDs, hint keys are the lowercase method plus dotted path, such as `post.shop.order.list`. Imported MCP exposure is off by default.
 
 Only supported input schemas are advertised. JSON, `application/x-www-form-urlencoded` and `multipart/form-data` object request bodies are supported; array/object field values use JSON text at the CLI. Unresolved input references, union/composition schemas, and header/cookie input parameters are reported as unsupported rather than silently flattened. The loader's `sources --json` command lists loaded files, reference diagnostics, and omitted operations.
 
@@ -295,9 +295,60 @@ sources:
     allowFiles: true
 ```
 
-Upload commands always work at the command line. As MCP tools they are hidden unless their source says `allowFiles: true`, which needs `mcp: true`. With it, an agent can upload any file that the user who runs s2cmd can read. `serve` gives an upload command no HTTP route.
+Upload commands always work at the command line. As MCP tools they are hidden unless their source says `allowFiles: true`, which needs `mcp`. With it, an agent can upload any file that the user who runs s2cmd can read. `serve` gives an upload command no HTTP route.
 
-Handwritten HTTP steps can select `contentType: application/x-www-form-urlencoded` as well. Authentication belongs to an OpenAPI source: Basic uses `username`/`password` templates; cookie mode uses a `login` object with `path`, `body`, and optional `contentType` (form encoding by default). Authentication credentials are evaluated only for requests. There is no automatic login or retry of failed writes.
+### Choosing the tools
+
+`mcp: true` makes every imported operation a tool.
+A large API gives an agent hundreds of them, which costs context on every request and makes the right one harder to pick.
+`mcp` can instead be a mapping that chooses the operations:
+
+```yaml
+sources:
+  api:
+    type: openapi
+    path: ./openapi.yaml
+    mcp:
+      include: ["/support_ctl/**", "post /controllrctl/client/list"]
+      exclude: ["/**/delete"]
+```
+
+An operation is a tool when it matches an `include` pattern, or any operation when `include` is left out, and matches no `exclude` pattern.
+A pattern is the specification's path, `{id}` and all, optionally after an HTTP method.
+`*` matches within one path segment, so `/client/*` is every operation one level below `/client` and `/client/import_*` every import.
+`**`, standing alone between slashes, matches any number of segments, none included, so `/support_ctl/**` is the whole of support_ctl and `/**/delete` every delete.
+A pattern that matches no operation of its source is an error, because it is a typo or a stale path, and otherwise the only sign would be a tool that is not there.
+
+`mcp` chooses tools only: every operation stays a command at the command line.
+`allowFiles` still decides whether the uploads among the chosen operations are tools.
+`sources --json` reports each source's `operations` and the `tools` that `mcp serve` offers from it.
+
+### Authentication
+
+Handwritten HTTP steps can select `contentType: application/x-www-form-urlencoded` as well.
+Authentication belongs to an OpenAPI source, in its `auth` mapping, whose `type` is `none`, `basic`, `bearer` or `cookie`, written out or read from configuration such as `"{$config.auth}"`:
+
+- `basic` sends `username` and `password` templates on each request.
+- `bearer` sends `Authorization: Bearer` with the `token` template on each request, for an API key or an access token.
+  The token must have RFC 6750 token syntax, and an error about it never repeats it.
+- `cookie` uses a `login` object with `path`, `body`, and optional `contentType` (form encoding by default); `auth login` saves the session cookies.
+
+```yaml
+sources:
+  api:
+    type: openapi
+    path: ./openapi.yaml
+    auth:
+      type: bearer
+      token: "{$env.API_KEY}"
+```
+
+Basic and Bearer replace an `Authorization` header from `defaults.http.headers`.
+An operation whose `security` is `[]` is public and is sent without the source's credentials.
+`auth status` reports the type, the endpoint, whether a cookie `session` is saved, and whether the type has its `credentials`, without printing any of them.
+Authentication credentials are evaluated only for requests.
+An unknown key in `auth`, or an unknown `type` written out, fails when the document loads.
+There is no automatic login or retry of failed writes.
 
 Generated OpenAPI command words always follow the API path (`POST /shop_api/payment/list` becomes `shop-api payment list`). Tags are display headings only, even when translated; operation IDs remain identifiers. Only explicit `hints.pattern` or `x-cli.pattern` overrides command spelling. Hints can use operation IDs or method-plus-dotted-path keys, so path hints remain stable when a spec adds operation IDs. The actual HTTP path is preserved.
 

@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
@@ -34,7 +34,7 @@ it("runs an OpenAPI CLI with forms, cookie login, Basic auth, config changes, an
         login: { path: '/login', body: { username: '{$env.TEST_USER}', password: '{$env.TEST_PASSWORD}' } } },
     } }, configSchema: { api: { type: 'string', format: 'uri', default: endpoint }, auth: { type: 'string', enum: ['cookie', 'basic', 'none'], default: 'cookie' } } }));
     const run = async (...args: string[]) => promisify(execFile)(process.execPath,
-      ['--import', createRequire(import.meta.url).resolve('tsx'), fileURLToPath(new URL('./s2cmd.ts', import.meta.url)), '--document', 'commands.json', ...args],
+      ['--import', pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href, fileURLToPath(new URL('./s2cmd.ts', import.meta.url)), '--document', 'commands.json', ...args],
       { cwd, env: { ...process.env, FIXTURE_CONFIG: '', XDG_CONFIG_HOME: cwd, XDG_STATE_HOME: cwd, TEST_USER: 'tester', TEST_PASSWORD: 'a & b' } });
     expect((await run()).stdout).toContain('clients');
     expect(seen).toHaveLength(0);
@@ -90,7 +90,7 @@ it("uploads a file from a multipart operation, and serves it as a tool only with
     } }));
     const document = (source: Record<string, unknown>) => JSON.stringify({ name: 'fixture', sources: { api: { type: 'openapi', path: 'api.json', endpoint, ...source } } });
     const run = async (...args: string[]) => promisify(execFile)(process.execPath,
-      ['--import', createRequire(import.meta.url).resolve('tsx'), fileURLToPath(new URL('./s2cmd.ts', import.meta.url)), '--document', 'commands.json', ...args],
+      ['--import', pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href, fileURLToPath(new URL('./s2cmd.ts', import.meta.url)), '--document', 'commands.json', ...args],
       { cwd, env: { ...process.env, FIXTURE_CONFIG: '', XDG_CONFIG_HOME: cwd, XDG_STATE_HOME: cwd } });
     const tools = async () => (JSON.parse((await run('mcp', 'tools', '--json')).stdout) as { tools: { name: string }[] }).tools.map((tool) => tool.name);
 
@@ -112,3 +112,104 @@ it("uploads a file from a multipart operation, and serves it as a tool only with
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+it("sends a Bearer token, replacing a document Authorization header, and never prints it", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 's2cmd-bearer-'));
+  const seen: { path: string; authorization: string }[] = [];
+  const server = createServer((request, response) => {
+    request.resume();
+    request.on('end', () => {
+      seen.push({ path: request.url!, authorization: request.headers.authorization ?? '' });
+      response.setHeader('content-type', 'application/json');
+      response.end('{"ok":true}');
+    });
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const token = 'brb_0123456789ab_' + 'f'.repeat(64);
+  try {
+    writeFileSync(join(cwd, 'api.json'), JSON.stringify({ openapi: '3.1.0', paths: {
+      '/public': { get: { operationId: 'readPublic', security: [] } },
+      '/clients': { post: { operationId: 'listClients' } },
+    } }));
+    const document = (auth: Record<string, unknown>) => JSON.stringify({ name: 'fixture',
+      sources: { api: { type: 'openapi', path: 'api.json', endpoint, auth } },
+      defaults: { http: { headers: { Authorization: 'Basic stale' } } } });
+    const run = async (env: Record<string, string>, ...args: string[]) => promisify(execFile)(process.execPath,
+      ['--import', pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href, fileURLToPath(new URL('./s2cmd.ts', import.meta.url)), '--document', 'commands.json', ...args],
+      { cwd, env: { ...process.env, FIXTURE_CONFIG: '', XDG_CONFIG_HOME: cwd, XDG_STATE_HOME: cwd, ...env } });
+
+    writeFileSync(join(cwd, 'commands.json'), document({ type: 'bearer', token: '{$env.TEST_KEY}' }));
+    await run({ TEST_KEY: token }, 'clients');
+    expect(seen.at(-1)).toEqual({ path: '/clients', authorization: `Bearer ${token}` });
+    await run({ TEST_KEY: token }, 'public');
+    expect(seen.at(-1)).toEqual({ path: '/public', authorization: '' });
+
+    const status = await run({ TEST_KEY: token }, 'auth', 'status', '--json');
+    expect(JSON.parse(status.stdout)).toMatchObject({ type: 'bearer', credentials: true, session: false });
+    expect(status.stdout + status.stderr).not.toContain(token);
+    expect(JSON.parse((await run({ TEST_KEY: '' }, 'auth', 'status', '--json')).stdout)).toMatchObject({ credentials: false });
+
+    const requests = seen.length;
+    await expect(run({ TEST_KEY: '' }, 'clients')).rejects.toMatchObject({ code: 3, stderr: expect.stringContaining('Authentication requires token') });
+    const broken = 'secret value\r\nX-Injected: 1';
+    const refused = run({ TEST_KEY: broken }, 'clients');
+    await expect(refused).rejects.toMatchObject({ code: 3, stderr: expect.stringContaining('The Bearer token has characters a token cannot have') });
+    await expect(refused).rejects.not.toMatchObject({ stderr: expect.stringContaining('secret value') });
+    expect(seen).toHaveLength(requests);
+    await expect(run({ TEST_KEY: token }, 'auth', 'login')).rejects.toMatchObject({ stderr: expect.stringContaining('Basic and Bearer credentials are sent with each request') });
+
+    writeFileSync(join(cwd, 'commands.json'), document({ type: 'bearer', tokne: '{$env.TEST_KEY}' }));
+    await expect(run({ TEST_KEY: token }, 'clients')).rejects.toMatchObject({ code: 3, stderr: expect.stringContaining('api.auth: unknown tokne') });
+    writeFileSync(join(cwd, 'commands.json'), document({ type: 'barer', token: '{$env.TEST_KEY}' }));
+    await expect(run({ TEST_KEY: token }, 'clients')).rejects.toMatchObject({ code: 3, stderr: expect.stringContaining('api.auth.type: unknown barer') });
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 60_000);
+
+it("serves only the operations mcp includes and does not exclude, and counts them in sources", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 's2cmd-select-'));
+  try {
+    const body = { requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { id: { type: 'integer' } } } } } } };
+    const upload = { requestBody: { content: { 'multipart/form-data': { schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } } } } } } };
+    writeFileSync(join(cwd, 'api.json'), JSON.stringify({ openapi: '3.1.0', paths: {
+      '/client/list': { post: { operationId: 'clientList', ...body } },
+      '/client/delete': { post: { operationId: 'clientDelete', ...body } },
+      '/client/import_csv': { post: { operationId: 'clientImport', ...upload } },
+      '/support/ticket/list': { post: { operationId: 'ticketList', ...body } },
+      '/support/ticket/delete': { post: { operationId: 'ticketDelete', ...body } },
+      '/invoice/list': { get: { operationId: 'invoiceList' } },
+    } }));
+    const document = (source: Record<string, unknown>) => JSON.stringify({ name: 'fixture', sources: { api: { type: 'openapi', path: 'api.json', endpoint: 'http://127.0.0.1:9', ...source } } });
+    const run = async (...args: string[]) => promisify(execFile)(process.execPath,
+      ['--import', pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href, fileURLToPath(new URL('./s2cmd.ts', import.meta.url)), '--document', 'commands.json', ...args],
+      { cwd, env: { ...process.env, FIXTURE_CONFIG: '', XDG_CONFIG_HOME: cwd, XDG_STATE_HOME: cwd } });
+    const tools = async () => (JSON.parse((await run('mcp', 'tools', '--json')).stdout) as { tools: { name: string }[] }).tools.map((tool) => tool.name).sort();
+    const counted = async () => (JSON.parse((await run('sources', '--json')).stdout) as { operations: number; tools: number }[])[0];
+
+    writeFileSync(join(cwd, 'commands.json'), document({ mcp: true }));
+    expect(await tools()).toEqual(['api_clientDelete', 'api_clientList', 'api_invoiceList', 'api_ticketDelete', 'api_ticketList']);
+    expect(await counted()).toMatchObject({ operations: 6, tools: 5 });
+
+    writeFileSync(join(cwd, 'commands.json'), document({ mcp: { include: ['/support/**', 'get /invoice/*'], exclude: ['/**/delete'] } }));
+    expect(await tools()).toEqual(['api_invoiceList', 'api_ticketList']);
+    expect(await counted()).toMatchObject({ operations: 6, tools: 2 });
+
+    writeFileSync(join(cwd, 'commands.json'), document({ mcp: { include: ['/client/**'] }, allowFiles: true }));
+    expect(await tools()).toEqual(['api_clientDelete', 'api_clientImport', 'api_clientList']);
+
+    writeFileSync(join(cwd, 'commands.json'), document({ mcp: { exclude: ['/**/delete', '/client/import_csv'] }, allowFiles: true }));
+    expect(await tools()).toEqual(['api_clientList', 'api_invoiceList', 'api_ticketList']);
+    // The command line keeps every operation; mcp only chooses the tools.
+    expect((await run()).stdout).toContain('delete');
+
+    writeFileSync(join(cwd, 'commands.json'), document({ mcp: { include: ['/suport/**'], exclude: ['/**/remove'] } }));
+    await expect(run('mcp', 'tools')).rejects.toMatchObject({ code: 3, stderr: expect.stringContaining('api.mcp: "/suport/**", "/**/remove" match no operation') });
+    writeFileSync(join(cwd, 'commands.json'), document({ mcp: { include: ['support/**'] } }));
+    await expect(run('mcp', 'tools')).rejects.toMatchObject({ code: 3, stderr: expect.stringContaining('api.mcp.include: "support/**" is not an operation pattern') });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 60_000);
