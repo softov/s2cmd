@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { ArgumentError, ConfigurationError } from "@cofold/commands";
 import { CookieJar, HttpError, httpTransport, type HttpBinding, type Transport, type StoredCookie } from "@cofold/remote";
+import type { Prompt } from "./prompt.js";
 import { resolveEntry, resolveValue, type Argument, type Scope } from "./values.js";
 
 /** The authentication modes an OpenAPI source's `auth.type` may resolve to. */
@@ -23,6 +24,8 @@ export interface SessionOptions {
   stateDirectory?: string;
   /** The words before `auth login` at the command line, when sources are prefixed. */
   commandPrefix?: readonly string[];
+  /** Asks for a login field nothing gave a value, when a person is at a terminal to answer. */
+  prompt?: Prompt;
 }
 /** Endpoint-scoped authentication; help and configuration commands need no credentials. */
 export class ApiSession {
@@ -125,7 +128,8 @@ export class ApiSession {
     if (!login || typeof login["path"] !== "string" || !login["path"].startsWith("/")) throw new ConfigurationError("Cookie authentication needs a login.path");
     const fields = login["body"] as Record<string, Argument> | undefined;
     if (!fields) throw new ConfigurationError("Cookie authentication needs login.body");
-    const body = Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, resolveValue(value, this.options.scope, `login ${key}`)]));
+    const body: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(fields)) body[key] = await this.loginField(key, value);
     const contentType = login["contentType"] ?? "application/x-www-form-urlencoded";
     if (contentType !== "application/json" && contentType !== "application/x-www-form-urlencoded") throw new ConfigurationError("Unsupported login content type");
     const jar = new CookieJar();
@@ -135,6 +139,24 @@ export class ApiSession {
     if (!jar.snapshot().length) throw new ConfigurationError("Login returned no usable cookies; session was not saved");
     this.save(jar);
     return { authenticated: true, endpoint: this.options.endpoint };
+  }
+  /**
+   * One login body field: its template, or else what the person at the terminal
+   * types. The field whose template is `auth.password`'s is read without echo.
+   * Nothing typed is kept: only the session the login returns is saved.
+   */
+  private async loginField(key: string, template: Argument): Promise<unknown> {
+    try {
+      return resolveValue(template, this.options.scope, `login ${key}`);
+    } catch (error) {
+      const ask = this.options.prompt;
+      if (!(error instanceof ArgumentError) || ask === undefined) throw error;
+      const password = this.options.auth?.["password"];
+      const hidden = password !== undefined && JSON.stringify(password) === JSON.stringify(template);
+      const answer = await ask(key, { hidden });
+      if (answer === "") throw new ArgumentError(`login ${key} was left empty`);
+      return answer;
+    }
   }
   /**
    * `session` is a saved cookie login; `credentials` is whether the mode has

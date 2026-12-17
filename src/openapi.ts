@@ -5,6 +5,7 @@ import { loadYaml } from "@cofold/yaml";
 import { resolveValue, type Argument, type Scope } from "./values.js";
 import { ApiSession, AUTH_KEYS, AUTH_TYPES } from "./auth.js";
 import { selects, toolSelection, unmatched, type ToolSelection } from "./match.js";
+import { terminalPrompt, type Prompt } from "./prompt.js";
 
 /** The keys an OpenAPI source may hold. */
 export const SOURCE_KEYS = ["type", "path", "endpoint", "tags", "hints", "prefix", "mcp", "allowFiles", "auth", "refs"] as const;
@@ -96,13 +97,15 @@ export function mayTakeFiles(sources: OpenApiSource[]): (command: Command) => bo
     .flatMap((source) => source.manifest.commands.map((command) => `${source.name}:${command.id}`)));
   return (command) => allowed.has(command.id);
 }
-export function connectSources(registry: Registry<object>, sources: OpenApiSource[], scope: Scope, headers: Record<string, Argument>): void {
+export function connectSources(registry: Registry<object>, sources: OpenApiSource[], scope: Scope, headers: Record<string, Argument>,
+  prompt: Prompt | undefined = terminalPrompt()): void {
   for (const source of sources) {
     const endpoint = source.settings["endpoint"] === undefined ? serverOf(source)
       : String(resolveValue(source.settings["endpoint"] as Argument, scope, "OpenAPI endpoint"));
     if (!URL.canParse(endpoint) || !/^https?:/u.test(endpoint)) throw new ConfigurationError(`${source.name}: endpoint must be an absolute HTTP(S) URL`);
     const prefix = sources.length > 1 ? [source.name] : [];
     const session = new ApiSession({ endpoint, source: source.name, scope, headers, commandPrefix: prefix,
+      ...(prompt ? { prompt } : {}),
       ...(source.settings["auth"] ? { auth: map(source.settings["auth"], "auth") } : {}),
     });
     const paths = source.spec["paths"] as Record<string, Record<string, Record<string, unknown>>>;

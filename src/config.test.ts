@@ -65,18 +65,30 @@ describe("config schema", () => {
 });
 
 describe("config persistence", () => {
-  it("creates a project file and reads it back without copying defaults", () => {
+  it("creates the user file when none is loaded, and reads it back without copying defaults", () => {
     const cwd = directory();
-    setConfig(schema, resolve(cwd), "example", "timeout", "60", cwd);
-    expect(JSON.parse(readFileSync(join(cwd, ".example.json"), "utf8"))).toEqual({ timeout: 60 });
+    const saved = setConfig(schema, resolve(cwd), "example", "timeout", "60", { env: {}, home: cwd });
+    expect(saved.path).toBe(join(cwd, ".config", "example", "config.json"));
+    expect(JSON.parse(readFileSync(saved.path, "utf8"))).toEqual({ timeout: 60 });
     expect(resolve(cwd).get("timeout")).toBe(60);
+    expect(resolve(cwd).layers.at(-1)?.kind).toBe("user");
+  });
+
+  it("puts the user file under XDG_CONFIG_HOME when it is set", () => {
+    const cwd = directory();
+    const saved = setConfig(schema, resolve(cwd), "example", "timeout", "60", { env: { XDG_CONFIG_HOME: join(cwd, "xdg") }, home: cwd });
+    expect(saved.path).toBe(join(cwd, "xdg", "example", "config.json"));
+  });
+
+  it("refuses writeOnly that is not a boolean", () => {
+    expect(() => configSchemaOf({ configSchema: { password: { type: "string", writeOnly: "yes" } } })).toThrow("writeOnly must be boolean");
   });
 
   it.each(["json", "yaml", "yml"])("preserves other values in an explicit %s file", (ext) => {
     const cwd = directory();
     const path = join(cwd, `settings.${ext}`);
     writeFileSync(path, ext === "json" ? '{"other":{"kept":true},"timeout":10}' : "other: { kept: true }\ntimeout: 10\n");
-    setConfig(schema, resolve(cwd, path), "example", "enabled", "false", cwd);
+    setConfig(schema, resolve(cwd, path), "example", "enabled", "false");
     expect(resolve(cwd, path).values).toEqual({ other: { kept: true }, timeout: 10, enabled: false });
   });
 
@@ -84,7 +96,7 @@ describe("config persistence", () => {
     const cwd = directory();
     const path = join(cwd, ".example.json");
     writeFileSync(path, '{"timeout":10}');
-    expect(() => setConfig(schema, resolve(cwd), "example", "timeout", "0", cwd)).toThrow();
+    expect(() => setConfig(schema, resolve(cwd), "example", "timeout", "0")).toThrow();
     expect(readFileSync(path, "utf8")).toBe('{"timeout":10}');
   });
 
@@ -93,7 +105,7 @@ describe("config persistence", () => {
     writeFileSync(join(cwd, ".example.json"), '{"timeout":10}');
     const path = join(cwd, "explicit.json");
     writeFileSync(path, '{}');
-    setConfig(schema, resolve(cwd, path), "example", "timeout", "60", cwd);
+    setConfig(schema, resolve(cwd, path), "example", "timeout", "60");
     expect(resolve(cwd, path).get("timeout")).toBe(60);
     expect(resolve(cwd).get("timeout")).toBe(10);
   });

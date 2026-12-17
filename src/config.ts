@@ -1,13 +1,19 @@
-import { lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { ArgumentError, ConfigurationError, check, decode, type JsonSchema } from "@cofold/commands";
 import type { ResolvedConfig } from "@cofold/config";
 import { parseDocument } from "./load.js";
 
-export type ConfigSchema = Record<string, JsonSchema>;
+/** A setting: JSON Schema, and `writeOnly` for one that is saved and used but never shown. */
+export type ConfigField = JsonSchema & { writeOnly?: boolean };
+export type ConfigSchema = Record<string, ConfigField>;
 const TYPES = ["string", "number", "integer", "boolean", "array", "object"];
-const KEYS = ["type", "description", "enum", "const", "default", "minimum", "maximum", "minLength", "maxLength", "pattern", "format", "items", "properties", "required"];
+/** The keywords a `configSchema` setting may hold. */
+export const CONFIG_SCHEMA_KEYS: readonly string[] = ["type", "description", "enum", "const", "default", "minimum", "maximum", "minLength", "maxLength", "pattern", "format", "items", "properties", "required", "writeOnly"];
+/** What a `writeOnly` setting shows in place of its value. */
+export const HIDDEN = "********";
 const safeKey = (key: string): boolean => /^[A-Za-z_][A-Za-z0-9_-]*$/u.test(key)
   && !["__proto__", "prototype", "constructor"].includes(key);
 
@@ -21,7 +27,7 @@ function mapping(value: unknown, label: string): Record<string, unknown> {
 function schemaFrom(raw: unknown, label: string): JsonSchema {
   const held = mapping(raw, label);
   for (const key of Object.keys(held)) {
-    if (!KEYS.includes(key)) throw new ConfigurationError(`${label}: unknown schema keyword ${key}`);
+    if (!CONFIG_SCHEMA_KEYS.includes(key)) throw new ConfigurationError(`${label}: unknown schema keyword ${key}`);
   }
   if (!TYPES.includes(String(held["type"]))) throw new ConfigurationError(`${label}: a supported type is required`);
   for (const key of ["description", "pattern", "format"]) {
@@ -46,6 +52,7 @@ function schemaFrom(raw: unknown, label: string): JsonSchema {
     throw new ConfigurationError(`${label}.required must be a list of property names`);
   }
   if (held["pattern"] !== undefined) new RegExp(String(held["pattern"]), "u");
+  if (held["writeOnly"] !== undefined && typeof held["writeOnly"] !== "boolean") throw new ConfigurationError(`${label}.writeOnly must be boolean`);
   if (held["format"] !== undefined && !["uri", "date-time"].includes(String(held["format"]))) {
     throw new ConfigurationError(`${label}: format must be uri or date-time`);
   }
@@ -112,15 +119,35 @@ export function parseConfigValue(schema: ConfigSchema, key: string, raw: string)
   return value;
 }
 
-/** Write only the selected layer, keeping unrelated settings and defaults out of the file. */
+/** Whether a setting is `writeOnly`: saved and used, never shown. */
+export function hidden(schema: ConfigSchema, path: string): boolean {
+  const dot = path.indexOf(".");
+  return schema[dot === -1 ? path : path.slice(0, dot)]?.writeOnly === true;
+}
+
+/** The top-level values with every `writeOnly` one that is set replaced by {@link HIDDEN}. */
+export function masked(schema: ConfigSchema, values: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, hidden(schema, key) && value !== undefined ? HIDDEN : value]));
+}
+
+/**
+ * Write only the selected layer, keeping unrelated settings and defaults out of the file.
+ *
+ * The layer is the highest-priority file already loaded. With none, it is the
+ * user file, `config.json` in the program's folder under `XDG_CONFIG_HOME` or
+ * `~/.config`: a setting someone saves is theirs wherever they run the command,
+ * and a file in the working folder would silently stop applying one folder over.
+ */
 export function setConfig(schema: ConfigSchema, resolved: ResolvedConfig, name: string, key: string, raw: string,
-  cwd = process.cwd()): { path: string; key: string; value: unknown } {
+  places: { env?: Readonly<Record<string, string | undefined>>; home?: string } = {}): { path: string; key: string; value: unknown } {
   const value = parseConfigValue(schema, key, raw);
   if (!safeKey(name)) throw new ConfigurationError(`Cannot select a config file for program name ${name}`);
   const layer = resolved.layers.filter((one) => one.kind !== "base").at(-1);
-  const path = layer?.path ?? join(cwd, `.${name}.json`);
+  const env = places.env ?? process.env;
+  const path = layer?.path ?? join(env["XDG_CONFIG_HOME"] ?? join(places.home ?? homedir(), ".config"), name, "config.json");
   const temp = `${path}.${randomUUID()}.tmp`;
   try {
+    if (layer === undefined) mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     let held: Record<string, unknown> = {};
     let mode = 0o600;
     try {

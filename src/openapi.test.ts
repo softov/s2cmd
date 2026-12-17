@@ -271,3 +271,50 @@ it("explains a 401 by authentication mode, after the server's own words", async 
     rmSync(cwd, { recursive: true, force: true });
   }
 }, 60_000);
+
+it("takes credentials from the environment, else the saved config, and never shows a saved password", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 's2cmd-openapi-'));
+  const seen: string[] = [];
+  const server = createServer((request, response) => {
+    seen.push(request.headers.authorization ?? '');
+    response.setHeader('content-type', 'application/json');
+    response.end('{"ok":true}');
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const basic = (user: string, password: string): string => 'Basic ' + Buffer.from(`${user}:${password}`).toString('base64');
+  try {
+    writeFileSync(join(cwd, 'api.json'), JSON.stringify({ openapi: '3.1.0', paths: { '/clients': { get: { operationId: 'listClients' } } } }));
+    writeFileSync(join(cwd, 'commands.json'), JSON.stringify({ name: 'fixture', sources: { api: {
+      type: 'openapi', path: 'api.json', endpoint,
+      auth: { type: 'basic', username: { first: ['{$env.TEST_USER}', '{$config.username}'] }, password: { first: ['{$env.TEST_PASSWORD}', '{$config.password}'] } },
+    } }, configSchema: { username: { type: 'string' }, password: { type: 'string', writeOnly: true } } }));
+    const run = async (env: Record<string, string>, ...args: string[]) => promisify(execFile)(process.execPath,
+      ['--import', pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href, fileURLToPath(new URL('./s2cmd.ts', import.meta.url)), '--document', 'commands.json', ...args],
+      { cwd, env: { ...process.env, FIXTURE_CONFIG: '', XDG_CONFIG_HOME: join(cwd, 'home'), XDG_STATE_HOME: cwd, TEST_USER: '', TEST_PASSWORD: '', ...env } });
+
+    await expect(run({}, 'clients')).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining('needs one of {$env.TEST_USER}, {$config.username}') });
+
+    // Outside a terminal nothing can ask, so a left-out value is an error, not a hang.
+    await expect(run({}, 'config', 'set', 'password')).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining('config set password needs a value') });
+
+    const saved = await run({}, 'config', 'set', 'password', 's3cret', '--json');
+    expect(saved.stdout).not.toContain('s3cret');
+    expect(JSON.parse(saved.stdout)).toMatchObject({ key: 'password', value: '********', path: join(cwd, 'home', 'fixture', 'config.json') });
+    await run({}, 'config', 'set', 'username', 'saved');
+
+    const shown = await run({}, 'config', '--json');
+    expect(JSON.parse(shown.stdout).values).toEqual({ username: 'saved', password: '********' });
+    const table = await run({}, 'config');
+    expect(table.stdout).toContain('********'); expect(table.stdout).not.toContain('s3cret');
+    expect((await run({}, 'auth', 'status', '--json')).stdout).not.toContain('s3cret');
+
+    await run({}, 'clients');
+    expect(seen.at(-1)).toBe(basic('saved', 's3cret'));
+    await run({ TEST_USER: 'env', TEST_PASSWORD: 'from env' }, 'clients');
+    expect(seen.at(-1)).toBe(basic('env', 'from env'));
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 30_000);

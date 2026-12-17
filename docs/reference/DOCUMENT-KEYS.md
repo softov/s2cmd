@@ -96,7 +96,7 @@ See [The document](../write/DOCUMENT.md).
 | `http` (or `rest`) | `method`, `endpoint`, `query`, `body`, `headers`, `inheritHeaders`, `contentType` |
 
 See [Steps and executors](../write/EXECUTORS.md).
-A value in a step may be `{ when, value }` or `{ each, value }`; see [Placeholders](../write/PLACEHOLDERS.md).
+A value in a step may be `{ when, value }`, `{ each, value }` or `{ first }`; see [Placeholders](../write/PLACEHOLDERS.md).
 
 ## defaults
 
@@ -130,4 +130,4 @@ See [OpenAPI sources](../write/OPENAPI.md) and [Authentication](../write/AUTHENT
 
 ## configSchema
 
-Each setting is a schema with `type`, `description`, `enum`, `const`, `default`, `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, `format` (`uri` or `date-time`), `items`, `properties` and `required`.
+Each setting is a schema with `type`, `description`, `enum`, `const`, `default`, `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, `format` (`uri` or `date-time`), `items`, `properties`, `required` and `writeOnly`, for a secret that is saved but never shown.

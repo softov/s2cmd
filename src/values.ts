@@ -11,6 +11,7 @@ import { ArgumentError } from "@cofold/commands";
  *
  *   { when: force, value: "--force" }
  *   { each: files, value: "{$item}" }
+ *   { first: ["{$env.API_TOKEN}", "{$config.token}"] }
  *
  * Uglier for one case, inspectable for all of them, and a registration-time
  * check can say that `{envv}` names nothing rather than quietly producing the
@@ -25,7 +26,8 @@ export type Argument =
   | null
   | readonly Argument[]
   | { readonly when: string; readonly value: Argument }
-  | { readonly each: string; readonly value: Argument };
+  | { readonly each: string; readonly value: Argument }
+  | { readonly first: readonly Argument[] };
 
 /**
  * What `{...}` is resolved against.
@@ -110,10 +112,14 @@ export function checkArgument(
 
   const held = argument as Record<string, unknown>;
   const keys = Object.keys(held);
+  if (keys.includes("first")) {
+    checkFirst(held, where, scope);
+    return;
+  }
   const kind = keys.includes("when") ? "when" : keys.includes("each") ? "each" : undefined;
 
   if (kind === undefined) {
-    throw new Error(`${where} is an object, and the only objects a step value may hold are { when, value } and { each, value }`);
+    throw new Error(`${where} is an object, and the only objects a step value may hold are { when, value }, { each, value } and { first }`);
   }
   if (position === "single") {
     throw new Error(`${where} uses ${kind}, and a lone value has nothing to drop it from: ${kind} belongs in a list${kind === "when" ? " or a mapping entry" : ""}`);
@@ -137,6 +143,27 @@ export function checkArgument(
     { ...scope, ...(kind === "each" ? { item: true } : {}) },
     position,
   );
+}
+
+/**
+ * `first` picks one value, so unlike `when` and `each` it may stand anywhere a
+ * value goes, a lone one included. Its alternatives are plain values: a choice
+ * between conditions or repetitions is not one value.
+ */
+function checkFirst(held: Record<string, unknown>, where: string, scope: ArgumentScope): void {
+  for (const key of Object.keys(held)) {
+    if (key !== "first") throw new Error(`${where} has no ${key}: first takes only a list of alternatives`);
+  }
+  const alternatives = held["first"];
+  if (!Array.isArray(alternatives) || alternatives.length === 0) {
+    throw new Error(`${where}: first is a nonempty list of alternatives`);
+  }
+  alternatives.forEach((one, at) => {
+    if (one !== null && typeof one === "object") {
+      throw new Error(`${where}.first[${at}] is a ${Array.isArray(one) ? "list" : "mapping"}, and an alternative is a single value`);
+    }
+    checkArgument(one, `${where}.first[${at}]`, scope);
+  });
 }
 
 /** Which `{...}` a piece of text holds, with `{{` and `}}` read as literal braces. */
@@ -244,7 +271,34 @@ export function resolveValue(argument: Argument, scope: Scope, where: string): u
   if (Array.isArray(argument)) {
     throw new Error(`${where} is a list, and this takes one value`);
   }
+  if (isFirst(argument)) return resolveFirst(argument.first, scope, where);
   return argument as unknown;
+}
+
+function isFirst(argument: Argument): argument is { readonly first: readonly Argument[] } {
+  return argument !== null && typeof argument === "object" && !Array.isArray(argument) && "first" in argument;
+}
+
+/**
+ * The first alternative that is given, by the same reading as `when`: an unset
+ * variable, an empty string and an empty list are not given, and a zero is.
+ *
+ * An alternative with a placeholder nothing fills is passed over rather than a
+ * fault, which is the point: `{$env.TOKEN}` first, the saved setting after it.
+ */
+function resolveFirst(alternatives: readonly Argument[], scope: Scope, where: string): unknown {
+  for (const one of alternatives) {
+    let value: unknown;
+    try {
+      value = resolveValue(one, scope, where);
+    } catch (error) {
+      if (error instanceof ArgumentError) continue;
+      throw error;
+    }
+    if (truthy(value)) return value;
+  }
+  const named = alternatives.map((one) => typeof one === "string" ? one : JSON.stringify(one)).join(", ");
+  throw new ArgumentError(`${where} needs one of ${named}, and nothing gave any of them a value`);
 }
 
 /**
@@ -259,6 +313,7 @@ export function resolveEntry(
   scope: Scope,
   where: string,
 ): { present: boolean; value: unknown } {
+  if (isFirst(argument)) return { present: true, value: resolveValue(argument, scope, where) };
   if (argument !== null && typeof argument === "object" && !Array.isArray(argument)) {
     const held = argument as { when: string; value: Argument };
     if (!truthy(lookup(held.when, scope).value)) return { present: false, value: undefined };
@@ -275,6 +330,10 @@ export function resolveList(args: readonly Argument[], scope: Scope, where: stri
   args.forEach((argument, at) => {
     const label = `${where}[${at}]`;
 
+    if (isFirst(argument)) {
+      out.push(resolveValue(argument, scope, label));
+      return;
+    }
     if (argument !== null && typeof argument === "object" && !Array.isArray(argument)) {
       const held = argument as { when?: string; each?: string; value: Argument };
 
