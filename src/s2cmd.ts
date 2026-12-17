@@ -2,7 +2,7 @@
 import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { createRegistry, hasFileInput, output, CofoldError, type Command, type Registry } from "@cofold/commands";
+import { createRegistry, hasFileInput, output, ArgumentError, CofoldError, type Command, type Registry } from "@cofold/commands";
 import { Program, renderTable, runEntry } from "@cofold/terminal";
 import { configGlobal, resolveConfig, type ResolvedConfig } from "@cofold/config";
 import { reference } from "@cofold/commands/docs";
@@ -10,7 +10,8 @@ import { listTools } from "@cofold/mcp";
 import { serveStdio } from "@cofold/mcp/stdio";
 import { commandsFromDocument, configOf, programOf } from "./document.js";
 import { loadDocument, parseDocument } from "./load.js";
-import { configSchemaOf, setConfig } from "./config.js";
+import { configSchemaOf, hidden, masked, setConfig, HIDDEN } from "./config.js";
+import { terminalPrompt } from "./prompt.js";
 import { loadSources, sourceCommands, connectSources, mayTakeFiles } from "./openapi.js";
 import type { Argument } from "./values.js";
 import { createDocumentServer } from "./serve.js";
@@ -226,28 +227,29 @@ async function build(argv: readonly string[]): Promise<Program> {
     },
   });
 
+  const schema = configSchemaOf(loaded.document);
   registry.action({
     id: "config",
     summary: "Print the configuration, and which file each value came from",
+    description: "A writeOnly setting shows as " + HIDDEN + " when it is set.",
     surfaces: { cli: { pattern: ["config"] } },
     ...meta,
     run: () => output(
       {
-        values: config.values,
+        values: masked(schema, config.values),
         layers: config.layers.map((layer) => ({ kind: layer.kind, path: layer.path })),
       },
       () => renderTable(
         ["path", "value", "from"],
         pathsOf(config.values).map((one) => [
           one,
-          JSON.stringify(config.get(one)),
+          hidden(schema, one) ? HIDDEN : JSON.stringify(config.get(one)),
           config.sourceOf(one) ?? "",
         ]),
       ),
     ),
   });
 
-  const schema = configSchemaOf(loaded.document);
   if (Object.keys(schema).length > 0) {
     registry.action({
       id: "config.keys",
@@ -256,7 +258,8 @@ async function build(argv: readonly string[]): Promise<Program> {
       ...meta,
       run: () => output(schema, () => renderTable(
         ["key", "type", "description", "default"],
-        Object.entries(schema).map(([key, field]) => [key, field.type ?? "", field.description ?? "", JSON.stringify(field.default) ?? ""]),
+        Object.entries(schema).map(([key, field]) => [key, field.type ?? "", field.description ?? "",
+          field.writeOnly === true && field.default !== undefined ? HIDDEN : JSON.stringify(field.default) ?? ""]),
       )),
     });
     registry.action({
@@ -266,14 +269,22 @@ async function build(argv: readonly string[]): Promise<Program> {
         .map(([key, field]) => `${key} (${field.type}): ${field.description ?? ""}`).join("; "),
       input: {
         key: { type: "string", enum: Object.keys(schema), description: "Setting listed by config keys" },
-        value: { type: "string", description: "New value; use JSON for arrays and objects" },
+        value: { type: "string", description: "New value; use JSON for arrays and objects. Left out at a terminal, it is asked for, hidden for a writeOnly setting" },
       },
-      required: ["key", "value"],
-      surfaces: { cli: { pattern: ["config", "set", ":key", ":value"] } },
+      required: ["key"],
+      surfaces: { cli: { pattern: ["config", "set", ":key", ":value?"] } },
       ...meta,
-      run: ({ input }) => {
-        const saved = setConfig(schema, config, program.name, input.key, input.value);
-        return output(saved, `Saved ${saved.key} to ${saved.path}\n`);
+      run: async ({ input }) => {
+        const secret = hidden(schema, input.key);
+        let value = input.value;
+        if (value === undefined) {
+          const ask = terminalPrompt();
+          if (ask === undefined) throw new ArgumentError(`config set ${input.key} needs a value`);
+          value = await ask(input.key, { hidden: secret });
+          if (value === "") throw new ArgumentError(`config set ${input.key} was left empty`);
+        }
+        const saved = setConfig(schema, config, program.name, input.key, value);
+        return output(secret ? { ...saved, value: HIDDEN } : saved, `Saved ${saved.key} to ${saved.path}\n`);
       },
     });
   }

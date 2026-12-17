@@ -18,6 +18,7 @@ import {
   HTTP_SURFACE_KEYS, SCHEMA_KEYS, SURFACE_KEYS,
 } from "./document.js";
 import { DEFAULTS_KEYS, HTTP_DEFAULTS_KEYS, STEP_KEYS } from "./executors.js";
+import { CONFIG_SCHEMA_KEYS } from "./config.js";
 import { SOURCE_KEYS } from "./openapi.js";
 import { build } from "./s2cmd.js";
 
@@ -46,6 +47,7 @@ describe("docs/reference/DOCUMENT-KEYS.md", () => {
     ["an OpenAPI source", SOURCE_KEYS],
     ["auth", AUTH_KEYS],
     ["the auth types", AUTH_TYPES],
+    ["a configSchema setting", CONFIG_SCHEMA_KEYS],
   ] as const)("names every key of %s", (_, keys) => {
     expect(missing(text, keys)).toEqual([]);
   });

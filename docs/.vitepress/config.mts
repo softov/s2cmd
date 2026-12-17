@@ -65,7 +65,7 @@ const sidebar: DefaultTheme.SidebarItem[] = [
 
 /** Release notes, newest first. */
 const updates: DefaultTheme.SidebarItem[] = [
-  { text: 'Updates', items: [page('0.3', '/updates/v0_3')] },
+  { text: 'Updates', items: [page('0.4', '/updates/v0_4'), page('0.3', '/updates/v0_3')] },
 ];
 
 /**
@@ -123,7 +123,7 @@ export default defineConfig({
     logo: '/logo.svg',
     nav: [
       { text: 'Get started', link: '/start/GET-STARTED' },
-      { text: 'Updates', link: '/updates/v0_3', activeMatch: '^/updates/' },
+      { text: 'Updates', link: '/updates/v0_4', activeMatch: '^/updates/' },
       { text: 'All documents', link: '/README' },
     ],
     socialLinks: [

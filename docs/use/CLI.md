@@ -58,7 +58,7 @@ Beside the document's commands, every document has:
 | Command | What it does |
 | --- | --- |
 | `config` | Each configuration value and the file it came from |
-| `config keys`, `config set KEY VALUE` | The writable settings, and changing one; see [Configuration](../write/CONFIG.md) |
+| `config keys`, `config set KEY [VALUE]` | The writable settings, and changing one; see [Configuration](../write/CONFIG.md) |
 | `docs` | A Markdown reference of the document's commands |
 | `serve` | The [HTTP API](HTTP.md) |
 | `mcp tools`, `mcp serve` | The [MCP tools](MCP.md), printed or served |

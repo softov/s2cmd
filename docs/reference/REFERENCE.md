@@ -25,7 +25,7 @@ Every command takes them.
 | --- | --- | --- |
 | `config` | Each configuration value and the file it came from | Always |
 | `config keys` | The writable settings and their schemas | With `configSchema` |
-| `config set <key> <value>` | Check and save one writable setting; JSON for an array or object | With `configSchema` |
+| `config set <key> [value]` | Check and save one writable setting; JSON for an array or object; asks for a value left out | With `configSchema` |
 | `docs` | A Markdown reference of the document's commands | Always |
 | `serve [--port PORT]` | The HTTP API on `127.0.0.1`, port 8800 by default | Always |
 | `mcp tools` | The MCP tools the document would serve | Always |

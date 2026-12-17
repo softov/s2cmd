@@ -1,7 +1,7 @@
 # Authentication
 
 An [OpenAPI source](OPENAPI.md) authenticates its requests with an `auth` mapping.
-Credentials come from placeholders, usually environment variables, and are read only when a request is made: help, `sources` and the configuration commands never need them.
+Credentials come from placeholders, such as environment variables or saved settings, and are read only when a request is made: help, `sources` and the configuration commands never need them.
 
 ```yaml
 sources:
@@ -11,22 +11,29 @@ sources:
     endpoint: "{$config.api}"
     auth:
       type: "{$config.auth}"
-      username: "{$env.API_USERNAME}"
-      password: "{$env.API_PASSWORD}"
+      username: { first: ["{$env.API_USERNAME}", "{$config.username}"] }
+      password: { first: ["{$env.API_PASSWORD}", "{$config.password}"] }
       token: "{$env.API_KEY}"
       login:
         path: /login
         contentType: application/x-www-form-urlencoded
         body:
-          username: "{$env.API_USERNAME}"
-          password: "{$env.API_PASSWORD}"
+          username: { first: ["{$env.API_USERNAME}", "{$config.username}"] }
+          password: { first: ["{$env.API_PASSWORD}", "{$config.password}"] }
 
 configSchema:
   auth:
     type: string
     enum: [cookie, basic, bearer, none]
     default: cookie
+  username:
+    type: string
+  password:
+    type: string
+    writeOnly: true
 ```
+
+`{ first: [...] }` takes the environment variable when it is set and the saved setting otherwise; see [Placeholders](PLACEHOLDERS.md#one-of-several-first).
 
 `type` is `none`, `basic`, `bearer` or `cookie`.
 Written out, it is checked when the document loads; read from configuration, as above, the user chooses it with `config set auth basic`.
@@ -36,6 +43,18 @@ An unknown key in `auth`, such as a misspelt `tokne`, also fails at load rather 
 
 Sends `username` and `password` as `Authorization: Basic` on each request.
 There is nothing to log in to.
+
+To keep a password for Basic, declare it as a `writeOnly` setting, as above, and save it:
+
+```sh
+shop config set auth basic
+shop config set username agent
+shop config set password
+```
+
+`config set password` with no value asks for it at the terminal without echo, so it stays out of the shell's history.
+It is saved in plain text in the user's configuration file, and `config` shows it as `********`; see [Configuration](CONFIG.md#secrets-writeonly).
+The file is read wherever the command runs, so an MCP server started by an agent finds it too.
 
 ## bearer
 
@@ -56,6 +75,18 @@ shop auth logout
 ```
 
 `auth login` posts the `login.body` fields to `login.path`, form-encoded unless `login.contentType` is `application/json`.
+
+At a terminal, `auth login` asks for any field nothing gave a value:
+
+```text
+$ shop auth login
+username: agent
+password:
+```
+
+The field whose template is the same as `auth.password` is read without echo.
+What is typed is sent once and not kept.
+Outside a terminal, under a script or a pipe, nothing is asked and a missing field is an error that names the placeholder.
 Only the cookies of a successful login are kept, in a file readable by its owner alone, below `$XDG_STATE_HOME/s2cmd`, or `~/.local/state/s2cmd` when that is not set.
 The session belongs to the source and the complete endpoint, so changing `endpoint` or the configuration it reads selects another session.
 `auth logout` removes the saved session without calling the server.

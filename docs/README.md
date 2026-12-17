@@ -60,6 +60,7 @@ The samples that ship in the repository, each runnable with nothing else checked
 
 | File | What it covers |
 | --- | --- |
+| [v0_4.md](updates/v0_4.md) | 0.4: a login that asks, saved secrets, values with a fallback |
 | [v0_3.md](updates/v0_3.md) | 0.3: Bearer authentication, choosing the MCP tools, clearer 401s |
 
 s2cmd is a front end for [cofold](https://github.com/softov/cofold), whose manual covers what each surface does with a command once it has been declared.

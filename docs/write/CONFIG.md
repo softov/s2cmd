@@ -38,6 +38,18 @@ A `type` is `string`, `number`, `integer`, `boolean`, `array` or `object`; array
 Numeric bounds, string length and pattern, `enum`, `const`, and the `uri` and `date-time` formats are checked before anything is written.
 
 A schema's `default` sits below the document's `config` values and below every configuration file.
+
+### Secrets: writeOnly
+
+```yaml
+configSchema:
+  password:
+    type: string
+    writeOnly: true
+```
+
+A `writeOnly` setting is saved and read like any other, and never shown: `config` prints `********` in its place when it is set, and so does `config set` when it reports what it saved.
+It is still plain text in the file, which is created readable by its owner alone; prefer an environment variable or a login where one will do.
 Existing configuration files are not checked against the schema after the fact; only `config set` checks what it writes.
 
 ## Which file wins
@@ -72,13 +84,11 @@ They are command-line commands only, never routes or tools.
 
 `config set KEY VALUE` refuses an unknown key or an invalid value before writing anything.
 It writes to the highest layer already loaded: the explicit file, then the environment's, the project's, and the user's.
-When none is loaded, it creates `.NAME.json` in the current directory.
-To keep settings in the user file instead, create it first:
+When none is loaded, it creates the user file, `~/.config/NAME/config.json`, so a saved setting applies wherever the program runs.
+To keep settings for one project instead, create its `.NAME.json` first, containing `{}`, and `config set` writes there from then on.
 
-```sh
-mkdir -p ~/.config/gitlab && echo '{}' > ~/.config/gitlab/config.json
-s2cmd --document gitlab.yaml config set api https://git.example.com/api/v4
-```
+`config set KEY` without a value asks for it at the terminal, without echo for a `writeOnly` setting.
+Outside a terminal it is an error rather than a wait for input that will not come.
 
 Only the key being set changes: other values are kept, and defaults are not copied into the file.
 A YAML file is rewritten as YAML, without its comments or original formatting.

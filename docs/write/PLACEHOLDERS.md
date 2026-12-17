@@ -53,7 +53,22 @@ args:
 `each` names a list field and repeats `value` once for each of its items, as `{$item}`.
 It belongs in a list, such as `args`.
 
+## One of several: first
+
+```yaml
+auth:
+  password: { first: ["{$env.API_PASSWORD}", "{$config.password}"] }
+```
+
+`first` is a list of alternatives, and the value is the first that is given, by the same reading as `when`: an unset variable, an empty string and an empty list are passed over, and `0` is given.
+An alternative is a single value: text with placeholders, a number, a boolean or a fixed string, such as a default after the placeholders.
+When none is given, the error names them all: `needs one of {$env.API_PASSWORD}, {$config.password}`.
+
+Unlike `when` and `each`, `first` always makes one value, so it may stand anywhere a value goes, a lone one such as an endpoint included.
+
 ## Where they may go
 
 Placeholders are read in every value of a step: an `exec` command, its arguments, `cwd` and `env`; an `http` endpoint, query, body and headers; an `internal` step's `input`; and the headers in [HTTP defaults](HTTP-DEFAULTS.md).
 `when` may stand in a list or a mapping, and `each` only in a list: a lone value, such as an endpoint, has nothing to drop it from or repeat it in.
+`first` may stand in all three.
+An OpenAPI source's `auth` values take placeholders and `first` as well; see [Authentication](AUTHENTICATION.md).
