@@ -100,9 +100,13 @@ export function mayTakeFiles(sources: OpenApiSource[]): (command: Command) => bo
 export function connectSources(registry: Registry<object>, sources: OpenApiSource[], scope: Scope, headers: Record<string, Argument>,
   prompt: Prompt | undefined = terminalPrompt()): void {
   for (const source of sources) {
-    const endpoint = source.settings["endpoint"] === undefined ? serverOf(source)
-      : String(resolveValue(source.settings["endpoint"] as Argument, scope, "OpenAPI endpoint"));
-    if (!URL.canParse(endpoint) || !/^https?:/u.test(endpoint)) throw new ConfigurationError(`${source.name}: endpoint must be an absolute HTTP(S) URL`);
+    // Found when a request needs it: help, sources and the configuration commands must work before it is set.
+    const endpoint = (): string => {
+      const url = source.settings["endpoint"] === undefined ? serverOf(source)
+        : String(resolveValue(source.settings["endpoint"] as Argument, scope, "OpenAPI endpoint"));
+      if (!URL.canParse(url) || !/^https?:/u.test(url)) throw new ConfigurationError(`${source.name}: endpoint must be an absolute HTTP(S) URL`);
+      return url;
+    };
     const prefix = sources.length > 1 ? [source.name] : [];
     const session = new ApiSession({ endpoint, source: source.name, scope, headers, commandPrefix: prefix,
       ...(prompt ? { prompt } : {}),

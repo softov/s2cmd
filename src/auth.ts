@@ -15,7 +15,8 @@ export const AUTH_KEYS: readonly string[] = ["type", "username", "password", "to
 const BEARER_TOKEN = /^[A-Za-z0-9\-._~+/]+=*$/u;
 
 export interface SessionOptions {
-  endpoint: string;
+  /** The API's base URL, or how to find it when a request needs it, so help and configuration work before it is set. */
+  endpoint: string | (() => string);
   source: string;
   auth?: Record<string, unknown>;
   headers?: Record<string, Argument>;
@@ -30,6 +31,7 @@ export interface SessionOptions {
 /** Endpoint-scoped authentication; help and configuration commands need no credentials. */
 export class ApiSession {
   constructor(private readonly options: SessionOptions) {}
+  private get endpoint(): string { return typeof this.options.endpoint === "function" ? this.options.endpoint() : this.options.endpoint; }
   private value(raw: unknown, where: string): string {
     if (raw === undefined) throw new ConfigurationError(`Authentication requires ${where}`);
     const value = resolveValue(raw as Argument, this.options.scope, where);
@@ -57,13 +59,14 @@ export class ApiSession {
   }
   private file(): string {
     const directory = this.options.stateDirectory ?? this.options.scope.env["XDG_STATE_HOME"] ?? join(homedir(), ".local", "state");
-    const id = createHash("sha256").update(this.options.source + "\n" + new URL(this.options.endpoint).href).digest("hex");
+    const id = createHash("sha256").update(this.options.source + "\n" + new URL(this.endpoint).href).digest("hex");
     return join(directory, "s2cmd", `${id}.json`);
   }
   private jar(): CookieJar {
+    const file = this.file();
     try {
-      const data = JSON.parse(readFileSync(this.file(), "utf8")) as { endpoint?: string; cookies?: StoredCookie[] };
-      if (data.endpoint !== this.options.endpoint || !Array.isArray(data.cookies)) throw new Error("Invalid cookie session");
+      const data = JSON.parse(readFileSync(file, "utf8")) as { endpoint?: string; cookies?: StoredCookie[] };
+      if (data.endpoint !== this.endpoint || !Array.isArray(data.cookies)) throw new Error("Invalid cookie session");
       for (const c of data.cookies) if (typeof c.name !== "string" || typeof c.value !== "string" || typeof c.domain !== "string" || typeof c.path !== "string"
         || typeof c.secure !== "boolean" || typeof c.hostOnly !== "boolean" || (c.expires !== undefined && (typeof c.expires !== "number" || !Number.isFinite(c.expires)))
         || /[\r\n;]/u.test(c.value) || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u.test(c.name)) throw new Error("Invalid session cookie");
@@ -76,11 +79,12 @@ export class ApiSession {
   private save(jar: CookieJar): void {
     const path = this.file(); const temporary = path + "." + randomUUID() + ".tmp";
     mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
-    try { writeFileSync(temporary, JSON.stringify({ endpoint: this.options.endpoint, cookies: jar.snapshot() }) + "\n", { mode: 0o600, flag: "wx" }); renameSync(temporary, path); }
+    try { writeFileSync(temporary, JSON.stringify({ endpoint: this.endpoint, cookies: jar.snapshot() }) + "\n", { mode: 0o600, flag: "wx" }); renameSync(temporary, path); }
     finally { try { unlinkSync(temporary); } catch { /* Renamed or never created. */ } }
   }
   transport(anonymous = false): Transport {
     return { request: async (binding, input) => {
+      const baseUrl = this.endpoint;
       const headers: Record<string, string> = {};
       if (!anonymous) for (const [name, argument] of Object.entries(this.options.headers ?? {})) {
         const entry = resolveEntry(argument, { ...this.options.scope, input }, `header ${name}`);
@@ -100,7 +104,7 @@ export class ApiSession {
         password: this.value(this.options.auth!["password"], "password"),
       } : undefined;
       try {
-        return await httpTransport({ baseUrl: this.options.endpoint, headers, timeoutMs: 30_000,
+        return await httpTransport({ baseUrl, headers, timeoutMs: 30_000,
           ...(this.options.fetch ? { fetch: this.options.fetch } : {}),
           ...(credentials ? { auth: credentials } : jar ? { auth: { type: "cookie" as const, jar }, onResponse: () => this.save(jar) } : {}),
         }).request(binding, input);
@@ -133,12 +137,12 @@ export class ApiSession {
     const contentType = login["contentType"] ?? "application/x-www-form-urlencoded";
     if (contentType !== "application/json" && contentType !== "application/x-www-form-urlencoded") throw new ConfigurationError("Unsupported login content type");
     const jar = new CookieJar();
-    await httpTransport({ baseUrl: this.options.endpoint, auth: { type: "cookie", jar }, timeoutMs: 30_000,
+    await httpTransport({ baseUrl: this.endpoint, auth: { type: "cookie", jar }, timeoutMs: 30_000,
       ...(this.options.fetch ? { fetch: this.options.fetch } : {}),
     }).request({ method: "POST", path: login["path"], body: Object.keys(body), contentType }, body);
     if (!jar.snapshot().length) throw new ConfigurationError("Login returned no usable cookies; session was not saved");
     this.save(jar);
-    return { authenticated: true, endpoint: this.options.endpoint };
+    return { authenticated: true, endpoint: this.endpoint };
   }
   /**
    * One login body field: its template, or else what the person at the terminal
@@ -165,7 +169,7 @@ export class ApiSession {
   status(): { type: string; endpoint: string; cookies: number; session: boolean; credentials: boolean } {
     const mode = this.mode();
     const cookies = mode === "cookie" ? this.jar().snapshot().length : 0;
-    return { type: mode, endpoint: this.options.endpoint, cookies, session: cookies > 0, credentials: mode === "cookie" ? cookies > 0 : this.ready(mode) };
+    return { type: mode, endpoint: this.endpoint, cookies, session: cookies > 0, credentials: mode === "cookie" ? cookies > 0 : this.ready(mode) };
   }
   logout(): { cleared: boolean } {
     try { unlinkSync(this.file()); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }

@@ -39,6 +39,7 @@ configSchema:
 | `auth` | How requests authenticate; see [Authentication](AUTHENTICATION.md) |
 
 No API call is made while the specification loads, nor by help, `sources`, or the configuration commands.
+An `endpoint` read from configuration is needed only when a request is made, so `config set api URL` works before anything else is set.
 
 ## The specification
 

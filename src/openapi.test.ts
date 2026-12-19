@@ -318,3 +318,36 @@ it("takes credentials from the environment, else the saved config, and never sho
     rmSync(cwd, { recursive: true, force: true });
   }
 }, 30_000);
+
+it("loads help and configuration before the endpoint is set, and asks for it only when a request needs it", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 's2cmd-openapi-'));
+  const seen: string[] = [];
+  const server = createServer((request, response) => {
+    seen.push(request.url!);
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ ok: true }));
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    writeFileSync(join(cwd, 'api.json'), JSON.stringify({ openapi: '3.1.0', paths: {
+      '/clients': { get: { operationId: 'listClients', tags: ['clients'] } },
+    } }));
+    writeFileSync(join(cwd, 'commands.json'), JSON.stringify({ name: 'fixture', sources: { api: {
+      type: 'openapi', path: 'api.json', endpoint: '{$config.api}', auth: { type: 'cookie', login: { path: '/login', body: {} } },
+    } }, configSchema: { api: { type: 'string', format: 'uri' } } }));
+    const run = async (...args: string[]) => promisify(execFile)(process.execPath,
+      ['--import', pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href, fileURLToPath(new URL('./s2cmd.ts', import.meta.url)), '--document', 'commands.json', ...args],
+      { cwd, env: { ...process.env, FIXTURE_CONFIG: '', XDG_CONFIG_HOME: cwd, XDG_STATE_HOME: cwd } });
+    expect((await run()).stdout).toContain('clients');
+    expect((await run('config', 'keys')).stdout).toContain('api');
+    expect((await run('sources', '--json')).stdout).toContain('"operations": 1');
+    await expect(run('clients')).rejects.toMatchObject({ stderr: expect.stringContaining('{$config.api}') });
+    await run('config', 'set', 'api', endpoint);
+    await run('clients');
+    expect(seen).toEqual(['/clients']);
+  } finally {
+    server.close();
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
