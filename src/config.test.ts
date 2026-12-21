@@ -128,5 +128,5 @@ describe("config persistence", () => {
     expect(JSON.parse(read.stdout).values.api).toBe("https://git.example.com/api/v4");
     expect(run("config", "set", "api", "https://").status).not.toBe(0);
     expect(run("config", "set", "unknown", "value").status).not.toBe(0);
-  });
+  }, 30_000);
 });

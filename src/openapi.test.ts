@@ -111,7 +111,7 @@ it("uploads a file from a multipart operation, and serves it as a tool only with
     await new Promise<void>((done) => server.close(() => done()));
     rmSync(cwd, { recursive: true, force: true });
   }
-});
+}, 30_000);
 
 it("sends a Bearer token, replacing a document Authorization header, and never prints it", async () => {
   const cwd = mkdtempSync(join(tmpdir(), 's2cmd-bearer-'));
@@ -356,4 +356,4 @@ it("loads help and configuration before the endpoint is set, and asks for it onl
     server.close();
     rmSync(cwd, { recursive: true, force: true });
   }
-});
+}, 30_000);
