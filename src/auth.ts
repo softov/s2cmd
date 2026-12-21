@@ -30,6 +30,8 @@ export interface SessionOptions {
 }
 /** Endpoint-scoped authentication; help and configuration commands need no credentials. */
 export class ApiSession {
+  /** The login under way after a refused request, shared by every request refused meanwhile. */
+  private renewing: Promise<unknown> | undefined;
   constructor(private readonly options: SessionOptions) {}
   private get endpoint(): string { return typeof this.options.endpoint === "function" ? this.options.endpoint() : this.options.endpoint; }
   private value(raw: unknown, where: string): string {
@@ -97,22 +99,57 @@ export class ApiSession {
         for (const name of Object.keys(headers)) if (name.toLowerCase() === "authorization") delete headers[name];
         headers["authorization"] = `Bearer ${this.token()}`;
       }
-      const jar = mode === "cookie" ? this.jar() : undefined;
       const credentials = mode === "basic" ? {
         type: "basic" as const,
         username: this.value(this.options.auth!["username"], "username"),
         password: this.value(this.options.auth!["password"], "password"),
       } : undefined;
-      try {
-        return await httpTransport({ baseUrl, headers, timeoutMs: 30_000,
+      const send = () => {
+        const jar = mode === "cookie" ? this.jar() : undefined;
+        return httpTransport({ baseUrl, headers, timeoutMs: 30_000,
           ...(this.options.fetch ? { fetch: this.options.fetch } : {}),
-          ...(credentials ? { auth: credentials } : jar ? { auth: { type: "cookie" as const, jar }, onResponse: () => this.save(jar) } : {}),
+          // A refused request's cookies are not a session: a server may hand out an anonymous one with the refusal.
+          ...(credentials ? { auth: credentials } : jar ? { auth: { type: "cookie" as const, jar }, onResponse: (response: Response) => { if (response.status !== 401) this.save(jar); } } : {}),
         }).request(binding, input);
+      };
+      try {
+        return await send();
       } catch (error) {
         if (!(error instanceof HttpError) || error.status !== 401 || anonymous) throw error;
-        throw new HttpError(401, `${error.message} (HTTP 401): ${this.refused(mode)}`);
+        // A refused request did nothing, so sending it again after a new login is safe.
+        if (mode !== "cookie" || !this.canRenew()) throw new HttpError(401, `${error.message} (HTTP 401): ${this.refused(mode)}`);
+        try {
+          await this.renew();
+        } catch (failure) {
+          if (!(failure instanceof HttpError) || failure.status !== 401) throw failure;
+          throw new HttpError(401, `${failure.message} (HTTP 401): the server refused the login with the saved credentials`);
+        }
+        try {
+          return await send();
+        } catch (retry) {
+          if (!(retry instanceof HttpError) || retry.status !== 401) throw retry;
+          throw new HttpError(401, `${retry.message} (HTTP 401): logged in again with the saved credentials, and the server still refused`);
+        }
       }
     } };
+  }
+  /** Whether a login can run unattended: every login body field has a value without asking anyone. */
+  private canRenew(): boolean {
+    const fields = (this.options.auth?.["login"] as Record<string, unknown> | undefined)?.["body"] as Record<string, Argument> | undefined;
+    if (!fields) return false;
+    try {
+      return Object.entries(fields).every(([key, template]) => {
+        const value = resolveValue(template, this.options.scope, `login ${key}`);
+        return value !== undefined && value !== null && String(value) !== "";
+      });
+    } catch {
+      return false;
+    }
+  }
+  /** One login for every request refused at the same time; a later refusal starts a new one. */
+  private async renew(): Promise<void> {
+    this.renewing ??= this.login(false).finally(() => { this.renewing = undefined; });
+    await this.renewing;
   }
   /**
    * What to do about a 401, by mode. The server's own words come first but
@@ -126,14 +163,15 @@ export class ApiSession {
     if (!this.options.auth) return "the source has no auth mapping, so no credentials were sent";
     return "the authentication type is none, so no credentials were sent";
   }
-  async login(): Promise<{ authenticated: boolean; endpoint: string }> {
+  /** Logs in and saves the session; `ask` lets it ask a person at the terminal for a missing field. */
+  async login(ask = true): Promise<{ authenticated: boolean; endpoint: string }> {
     if (this.mode() !== "cookie") throw new ConfigurationError("auth login requires cookie authentication; Basic and Bearer credentials are sent with each request");
     const login = this.options.auth?.["login"] as Record<string, unknown> | undefined;
     if (!login || typeof login["path"] !== "string" || !login["path"].startsWith("/")) throw new ConfigurationError("Cookie authentication needs a login.path");
     const fields = login["body"] as Record<string, Argument> | undefined;
     if (!fields) throw new ConfigurationError("Cookie authentication needs login.body");
     const body: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(fields)) body[key] = await this.loginField(key, value);
+    for (const [key, value] of Object.entries(fields)) body[key] = await this.loginField(key, value, ask);
     const contentType = login["contentType"] ?? "application/x-www-form-urlencoded";
     if (contentType !== "application/json" && contentType !== "application/x-www-form-urlencoded") throw new ConfigurationError("Unsupported login content type");
     const jar = new CookieJar();
@@ -149,15 +187,15 @@ export class ApiSession {
    * types. The field whose template is `auth.password`'s is read without echo.
    * Nothing typed is kept: only the session the login returns is saved.
    */
-  private async loginField(key: string, template: Argument): Promise<unknown> {
+  private async loginField(key: string, template: Argument, ask: boolean): Promise<unknown> {
     try {
       return resolveValue(template, this.options.scope, `login ${key}`);
     } catch (error) {
-      const ask = this.options.prompt;
-      if (!(error instanceof ArgumentError) || ask === undefined) throw error;
+      const prompt = ask ? this.options.prompt : undefined;
+      if (!(error instanceof ArgumentError) || prompt === undefined) throw error;
       const password = this.options.auth?.["password"];
       const hidden = password !== undefined && JSON.stringify(password) === JSON.stringify(template);
-      const answer = await ask(key, { hidden });
+      const answer = await prompt(key, { hidden });
       if (answer === "") throw new ArgumentError(`login ${key} was left empty`);
       return answer;
     }

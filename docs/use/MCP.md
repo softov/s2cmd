@@ -81,7 +81,8 @@ A client starts the server in a directory of its own choosing, where a project's
 Settings the server needs belong in the user's configuration file, `~/.config/NAME/config.json`, or in a file named with `--config` or `NAME_CONFIG`; see [Configuration](../write/CONFIG.md).
 
 Credentials come from the server's environment, which the client's `env` sets.
-For a cookie login, run `auth login` once at the command line with the same endpoint: the server reads the saved session, and a tool call says when it has expired.
+For a cookie login, save the username and password with `config set`, and the server logs in by itself whenever its session is missing or expired.
+Without them, run `auth login` once at the command line with the same endpoint: the server reads the saved session, and a tool call says when it has expired.
 
 ## Many tools
 

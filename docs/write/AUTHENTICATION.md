@@ -87,13 +87,17 @@ password:
 The field whose template is the same as `auth.password` is read without echo.
 What is typed is sent once and not kept.
 Outside a terminal, under a script or a pipe, nothing is asked and a missing field is an error that names the placeholder.
-Only the cookies of a successful login are kept, in a file readable by its owner alone, below `$XDG_STATE_HOME/s2cmd`, or `~/.local/state/s2cmd` when that is not set.
+The session is kept in a file readable by its owner alone, below `$XDG_STATE_HOME/s2cmd`, or `~/.local/state/s2cmd` when that is not set.
 The session belongs to the source and the complete endpoint, so changing `endpoint` or the configuration it reads selects another session.
 `auth logout` removes the saved session without calling the server.
 
 A `Cookie` header from HTTP defaults wins over the saved session, which is a way to use a session copied from a browser.
 
-There is no automatic login, and a failed request is not retried.
+When the server refuses a request with `401` and every `login.body` field has a value without asking, from the environment or a saved setting, s2cmd logs in again, saves the new session and sends the request once more.
+That covers a session that expired and the first request with no session saved yet.
+Requests refused at the same moment, as an MCP server's can be, share that one login.
+A refused request is not repeated again after that, and when a field has no value the refusal ends with `run auth login`, as before.
+Cookies that come with a `401` are never saved, because a server may hand out an anonymous one with its refusal.
 
 ## none
 
@@ -121,6 +125,13 @@ A `401` keeps the server's message and adds what to do for the type in use:
 
 ```text
 shop: Server busy (HTTP 401): not logged in, or the session expired; run auth login
+```
+
+With a cookie login that can run by itself, the `401` that remains names what was tried:
+
+```text
+shop: Server busy (HTTP 401): the server refused the login with the saved credentials
+shop: Server busy (HTTP 401): logged in again with the saved credentials, and the server still refused
 ```
 
 The server's own words come first but cannot always be trusted, as the example shows.

@@ -249,7 +249,13 @@ it("explains a 401 by authentication mode, after the server's own words", async 
     };
 
     writeFileSync(join(cwd, 'commands.json'), document({ api: source('cookie') }));
+    // Every login field has a value, so the refusal is answered with a login, which this server refuses too.
+    expect(await refusal('clients')).toBe('fixture: Server busy (HTTP 401): the server refused the login with the saved credentials');
+    const unattended = source('cookie');
+    unattended.auth.login.body = { username: '{$env.FIXTURE_NOBODY}' };
+    writeFileSync(join(cwd, 'commands.json'), document({ api: unattended }));
     expect(await refusal('clients')).toBe('fixture: Server busy (HTTP 401): not logged in, or the session expired; run auth login');
+    writeFileSync(join(cwd, 'commands.json'), document({ api: source('cookie') }));
     // A 403 is the server's to explain, and a public operation never had credentials to blame.
     expect(await refusal('forbidden')).toBe('fixture: Access Denied');
     expect(await refusal('public')).toBe('fixture: Server busy');
@@ -264,7 +270,7 @@ it("explains a 401 by authentication mode, after the server's own words", async 
     expect(await refusal('clients')).toContain('(HTTP 401): the authentication type is none, so no credentials were sent');
 
     // With several sources, the command to log in carries the source's prefix.
-    writeFileSync(join(cwd, 'commands.json'), document({ one: source('cookie'), two: source('cookie') }));
+    writeFileSync(join(cwd, 'commands.json'), document({ one: unattended, two: unattended }));
     expect(await refusal('one', 'clients')).toContain('run one auth login');
   } finally {
     await new Promise<void>((done) => server.close(() => done()));
